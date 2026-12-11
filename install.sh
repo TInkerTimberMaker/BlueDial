@@ -217,7 +217,38 @@ export PATH="$HOME/.cargo/bin:$PATH"
 
 show "Installing: building Faceplate. This is the long part, about ten minutes."
 say "Building Faceplate (about ten minutes the first time on a Pi 5, longer on a Pi 4)"
-(cd "$SOURCE" && CARGO_PROFILE_RELEASE_LTO=off cargo build --release -j 2)
+build() {
+    (cd "$SOURCE" && CARGO_PROFILE_RELEASE_LTO=off cargo build --release -j 2)
+}
+
+# Reads what cargo prints and puts its progress line on the splash picture,
+# once a second: "Building [=====>    ] 594/687: i-slint-compiler, ..."
+progress_to_splash() {
+    local piece last=-1
+    while IFS= read -r -d $'\r' piece; do
+        piece="${piece##*$'\n'}"
+        piece="${piece//$'\e[K'/}"
+        piece="${piece#"${piece%%[![:space:]]*}"}"
+        case "$piece" in
+            "Building ["*)
+                if [ "$SECONDS" != "$last" ]; then
+                    last=$SECONDS
+                    show "$piece"
+                fi
+                ;;
+        esac
+    done
+}
+
+if [ "$SPLASH_UP" = "1" ]; then
+    # Cargo only draws its progress line for a terminal unless told otherwise.
+    export CARGO_TERM_PROGRESS_WHEN=always CARGO_TERM_PROGRESS_WIDTH=76
+    build 2>&1 | tee >(progress_to_splash)
+    [ "${PIPESTATUS[0]}" = "0" ] || exit 1
+    show "Installing: finishing up"
+else
+    build
+fi
 
 # ---- 6. install Faceplate -------------------------------------------------
 
