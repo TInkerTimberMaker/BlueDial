@@ -1066,8 +1066,8 @@ component KeyCap inherits Rectangle {
     }
 }
 
-// A keyboard for searching: letters, or digits and punctuation. Search takes
-// no notice of capitals, so there is no shift key.
+// A keyboard: letters, or digits and punctuation. Search takes no notice of
+// capitals, so it has no shift key; a name field asks for one with `cased`.
 component Keyboard inherits Rectangle {
     property <bool> symbols;
     property <[string]> top: root.symbols
@@ -1083,8 +1083,27 @@ component Keyboard inherits Rectangle {
     property <length> unit: (root.width - 60px - 9 * root.gap) / 10;
     property <length> pitch: root.unit + root.gap;
     // With capitals: a shift key takes half the space bar's place, and the keys show what they will type.
+    // One tap on it makes the next letter a capital; a second tap straight after keeps capitals on.
     in property <bool> cased;
-    property <bool> upper;
+    // 0 small letters, 1 a capital next, 2 capitals until tapped again
+    property <int> shift;
+    property <bool> upper: root.shift != 0;
+    // Set for a moment after a tap on the shift key: a second tap in that time locks.
+    property <bool> shift-fresh;
+    Timer {
+        interval: 450ms;
+        running: root.shift-fresh;
+        triggered => {
+            root.shift-fresh = false;
+        }
+    }
+    function letter(key: string) {
+        root.pressed(root.typed(key));
+        if (root.shift == 1) {
+            root.shift = 0;
+        }
+        root.shift-fresh = false;
+    }
     pure function typed(key: string) -> string {
         root.cased && root.upper ? key.to-uppercase() : key
     }
@@ -1110,7 +1129,7 @@ component Keyboard inherits Rectangle {
         width: root.unit;
         label: root.shown(key);
         tapped => {
-            root.pressed(root.typed(key));
+            root.letter(key);
         }
     }
     for key[i] in root.middle: KeyCap {
@@ -1119,7 +1138,7 @@ component Keyboard inherits Rectangle {
         width: root.unit;
         label: root.shown(key);
         tapped => {
-            root.pressed(root.typed(key));
+            root.letter(key);
         }
     }
     KeyCap {
@@ -1138,7 +1157,7 @@ component Keyboard inherits Rectangle {
         width: root.unit;
         label: root.shown(key);
         tapped => {
-            root.pressed(root.typed(key));
+            root.letter(key);
         }
     }
     KeyCap {
@@ -1166,9 +1185,29 @@ component Keyboard inherits Rectangle {
         y: 194px;
         width: 3 * root.unit + 2 * root.gap;
         strong: true;
-        label: root.upper ? "CAPITALS ON" : "Capitals";
+        label: root.shift == 2 ? "CAPS LOCK" : root.shift == 1 ? "ABC" : "abc";
         tapped => {
-            root.upper = !root.upper;
+            if (root.shift == 1 && root.shift-fresh) {
+                root.shift = 2;
+                root.shift-fresh = false;
+            } else if (root.shift == 0) {
+                root.shift = 1;
+                root.shift-fresh = true;
+            } else {
+                root.shift = 0;
+                root.shift-fresh = false;
+            }
+        }
+        // A lamp, lit while capitals are locked on.
+        Rectangle {
+            x: 14px;
+            y: (parent.height - 10px) / 2;
+            width: 10px;
+            height: 10px;
+            border-radius: 5px;
+            border-width: 1px;
+            border-color: Theme.rule;
+            background: root.shift == 2 ? #7BE0A0 : transparent;
         }
     }
     KeyCap {
@@ -2638,8 +2677,14 @@ export component AppWindow inherits Window {
     callback eq-load();
     // A fader moved: the levels are in eq-values.
     callback eq-changed();
-    callback eq-flat();
     callback eq-toggle();
+    // The starting picture: whether to show it at all, and whether it is fading out.
+    in property <bool> splash-wanted;
+    property <bool> splash-leaving;
+    // Ready-made settings: their names, which one the faders match now (-1 for none), and choosing one.
+    in property <[string]> eq-presets;
+    in property <int> eq-preset: -1;
+    callback eq-choose(int);
     // The cards on the loop, in order. Now Playing (0) is always the first; the rest are chosen in Settings.
     in property <[int]> card-order: [0, 1, 2, 3, 4, 5];
     in property <[CardRow]> cards;
@@ -4133,6 +4178,8 @@ export component AppWindow inherits Window {
                     eq-card := Rectangle {
                         // The band last touched, named in the display.
                         property <int> touched: -1;
+                        // The list of ready-made settings is laid over the faders.
+                        property <bool> choosing;
                         x: root.card-x(4, parent.width);
                         y: 0;
                         width: parent.width;
@@ -4157,10 +4204,10 @@ export component AppWindow inherits Window {
                         PillButton {
                             x: parent.width - 30px - 124px - 14px - self.width;
                             y: 13px;
-                            width: 104px;
-                            label: "Flat";
+                            width: 236px;
+                            label: eq-card.choosing ? "Close" : root.eq-preset >= 0 ? "Preset: " + root.eq-presets[root.eq-preset] : "Presets";
                             tapped => {
-                                root.eq-flat();
+                                eq-card.choosing = !eq-card.choosing;
                             }
                         }
                         PillButton {
@@ -4381,6 +4428,48 @@ export component AppWindow inherits Window {
                                         }
                                     }
                                 }
+                            }
+                        }
+
+                        // The ready-made settings, over the faders. Choosing one sets the faders and closes the list.
+                        if eq-card.choosing: Rectangle {
+                            x: 0;
+                            y: 82px;
+                            width: parent.width;
+                            height: parent.height - 82px;
+                            background: Theme.plate;
+                            property <length> gap: 14px;
+                            property <length> key-width: (self.width - 68px - 3 * self.gap) / 4;
+                            property <length> key-height: 70px;
+
+                            TouchArea { }
+
+                            if Theme.real: Image {
+                                width: 100%;
+                                height: 100%;
+                                source: @image-url("real/fascia.jpg");
+                                image-fit: fill;
+                            }
+                            for name[which] in root.eq-presets: PillButton {
+                                x: 34px + Math.mod(which, 4) * (parent.key-width + parent.gap);
+                                y: 22px + Math.floor(which / 4) * (parent.key-height + parent.gap);
+                                width: parent.key-width;
+                                height: parent.key-height;
+                                label: name;
+                                primary: which == root.eq-preset;
+                                tapped => {
+                                    root.eq-choose(which);
+                                    eq-card.choosing = false;
+                                }
+                            }
+                            Text {
+                                x: 34px;
+                                y: 22px + Math.ceil(root.eq-presets.length / 4) * (parent.key-height + parent.gap) + 4px;
+                                width: parent.width - 68px;
+                                text: root.eq-preset >= 0 ? "The faders are set to " + root.eq-presets[root.eq-preset] + ". Move any fader to make it your own." : "The faders are set by hand. Choosing one here replaces that.";
+                                color: Theme.text2;
+                                font-size: 16px;
+                                wrap: word-wrap;
                             }
                         }
                     }
@@ -6470,6 +6559,40 @@ export component AppWindow inherits Window {
                     root.page = 0;
                 }
             }
+        }
+    }
+
+    // ---- The picture shown while starting ----
+    // The same picture the system shows while the Pi starts, held for a moment
+    // and then faded away, so that the player arrives out of it.
+    if root.splash-wanted && !splash-gone.done: Rectangle {
+        z: 100;
+        width: 100%;
+        height: 100%;
+        background: #1B120C;
+        opacity: root.splash-leaving ? 0 : 1;
+        animate opacity { duration: 700ms; easing: ease-in-out; }
+        Image {
+            width: 100%;
+            height: 100%;
+            source: @image-url("splash.png");
+            image-fit: cover;
+        }
+        TouchArea { }
+    }
+    Timer {
+        interval: 2400ms;
+        running: root.splash-wanted && !root.splash-leaving;
+        triggered => {
+            root.splash-leaving = true;
+        }
+    }
+    splash-gone := Timer {
+        property <bool> done;
+        interval: 750ms;
+        running: root.splash-leaving && !self.done;
+        triggered => {
+            self.done = true;
         }
     }
 
