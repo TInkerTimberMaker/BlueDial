@@ -39,24 +39,9 @@ This guide assumes the Pi is already set up: running, on your network, and reach
 
 ### Setting up the screen
 
-Get the screen showing a picture and responding to touch before you start. That part depends on your particular screen, so follow its instructions. In general:
+Get the screen showing a picture and responding to touch before you start. That part depends on your particular screen, so follow its instructions. Most small HDMI touchscreens report their own size and send touch over a separate USB cable, and work as soon as they are plugged in.
 
-- **Picture.** Many small HDMI screens report their own size and work as soon as they are plugged in. Others need to be told, in `/boot/firmware/config.txt`.
-- **Touch.** Most HDMI touchscreens send touch over a separate USB cable to the Pi and need no driver. Screens that connect by ribbon cable (DSI) or the GPIO pins usually need a line in the same file.
-
-Faceplate was developed on [this 1024 x 600 HDMI touchscreen](https://www.amazon.com/dp/B0CJNKFVPY), with touch over USB. The Pi it runs on has these lines at the end of `/boot/firmware/config.txt`, under `[all]`:
-
-```ini
-framebuffer_width=1024
-framebuffer_height=600
-hdmi_force_hotplug=1
-hdmi_cvt=1024 600 60 3 0 0 0
-hdmi_group=2
-hdmi_mode=87
-display_auto_detect=0
-```
-
-That screen reports its size by itself, and on a fresh Raspberry Pi OS it worked without any of these lines. They are shown as a known-good starting point for a screen that comes up blank or at the wrong size. Restart the Pi after changing the file.
+Faceplate was developed on [this 1024 x 600 HDMI touchscreen](https://www.amazon.com/dp/B0CJNKFVPY), with touch over USB. On a fresh Raspberry Pi OS it needed no setting up at all.
 
 ## Install
 
@@ -207,7 +192,9 @@ A player that is not signed in shows a four-character code.
 2. Sign in to Plex and enter the four characters.
 3. Within a few seconds the player signs in and restarts itself. That is all.
 
-To give the player a different name (the one other Plex apps see), tap **Rename** before you enter the code.
+The player is called **Faceplate** to begin with. To give it a different name (the one other Plex apps see), tap **Rename** before you enter the code.
+
+A new player starts at 45% volume, with the equalizer on and set to **Signature**.
 
 Then set the sound:
 

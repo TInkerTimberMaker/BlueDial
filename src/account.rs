@@ -127,9 +127,11 @@ fn client_id() -> String {
     made
 }
 
-/// What to call the player when nothing better is known: the machine's own name.
+/// What the player is called until it is given a name of its own.
+pub const FIRST_NAME: &str = "Faceplate";
+
 fn machine_name() -> String {
-    std::fs::read_to_string("/etc/hostname").ok().and_then(|name| player_name(&name)).unwrap_or_else(|| "Plexamp".to_string())
+    FIRST_NAME.to_string()
 }
 
 /// One of Plexamp's saved values without the letter it puts in front to say what

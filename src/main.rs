@@ -422,8 +422,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     ui.set_account_note(state.note.into());
                     ui.set_account_summary(if !state.signed_in { "Signed out".into() } else if state.user.is_empty() { "Signed in".into() } else { state.user.as_str().into() });
                     ui.set_account_link(state.link_code.into());
-                    if ui.get_account_name().is_empty() {
-                        ui.set_account_name(state.player.into());
+                    // The name on show is the one in force: the player's own, or the
+                    // one it will be given. Left alone while it is being typed.
+                    if ui.get_account_name().is_empty() && !ui.get_account_renaming() {
+                        ui.set_account_name(if state.player.is_empty() { account::FIRST_NAME.into() } else { state.player.into() });
                     }
                     // A player that is signed out can do nothing else, so the way in is shown at once.
                     if first && state.available && !state.signed_in {
@@ -1552,6 +1554,8 @@ const EQ_PRESETS: &[(&str, [f32; EQ_BANDS])] = &[
 const EQ_FIRST: usize = 1;
 /// Kept once the starting setting has been dealt with, so it is only ever offered once.
 const EQ_STARTED: &str = "eq-started";
+/// How loud a new player starts, out of 100. Plexamp's own start is full volume.
+const FIRST_VOLUME: i32 = 45;
 
 /// What a player seen for the first time should have its faders set to: the
 /// starting setting, but only where nobody has touched them yet.
@@ -1592,36 +1596,54 @@ fn eq_levels(settings: &serde_json::Value) -> Vec<f32> {
 /// Reads the equalizer from Plexamp and writes the faders back to it. A dragged
 /// fader reports many positions a second; only the latest is sent, a few times a second.
 fn equalizer_worker(config: Config, requests: Receiver<EqRequest>, ui: Weak<AppWindow>) {
-    let client = Client::new(config);
-    while let Ok(mut request) = requests.recv() {
+    let mut client = Client::new(config);
+    loop {
+        // Until a new player has been given its starting settings, keep looking for
+        // it: before the sign-in Plexamp is not there to answer.
+        let mut request = if local_setting_file(EQ_STARTED).exists() {
+            match requests.recv() {
+                Ok(request) => request,
+                Err(_) => break,
+            }
+        } else {
+            match requests.recv_timeout(Duration::from_secs(15)) {
+                Ok(request) => request,
+                Err(RecvTimeoutError::Timeout) if client.settings().is_ok() => EqRequest::Load,
+                Err(RecvTimeoutError::Timeout) => continue,
+                Err(RecvTimeoutError::Disconnected) => break,
+            }
+        };
         // Of a run of fader positions, only the last matters.
         while matches!(request, EqRequest::Levels(_)) {
             match requests.try_recv() {
                 Ok(next) if matches!(next, EqRequest::Levels(_)) => request = next,
                 Ok(next) => {
-                    apply_equalizer(&client, request, &ui);
+                    apply_equalizer(&mut client, request, &ui);
                     request = next;
                 }
                 Err(_) => break,
             }
         }
-        apply_equalizer(&client, request, &ui);
+        apply_equalizer(&mut client, request, &ui);
         thread::sleep(Duration::from_millis(120));
     }
 }
 
-fn apply_equalizer(client: &Client, request: EqRequest, ui: &Weak<AppWindow>) {
+fn apply_equalizer(client: &mut Client, request: EqRequest, ui: &Weak<AppWindow>) {
     let outcome = match request {
         EqRequest::Levels(levels) => client.set_setting("equalizerValues", &eq_text(&levels)),
         EqRequest::On(on) => client.set_setting("equalizer", if on { "true" } else { "false" }),
         EqRequest::Load => client.settings().map(|settings| {
-            let (mut levels, on) = (eq_levels(&settings), settings["equalizer"].as_bool().unwrap_or(false));
+            let (mut levels, mut on) = (eq_levels(&settings), settings["equalizer"].as_bool().unwrap_or(false));
             // A player seen for the first time gets the starting setting on its faders,
-            // unless they have been moved already. The equalizer's switch is left as it is.
+            // the equalizer switched on and a moderate volume, unless the faders have
+            // been moved already.
             let started = local_setting_file(EQ_STARTED);
             if let Some(first) = eq_to_start(&levels, started.exists()) {
                 if client.set_setting("equalizerValues", &eq_text(&first)).is_ok() {
                     levels = first.to_vec();
+                    on = on || client.set_setting("equalizer", "true").is_ok();
+                    let _ = client.playback("setParameters", &[("volume", FIRST_VOLUME.to_string())]);
                 }
             }
             let _ = write_whole(&started, "1");
