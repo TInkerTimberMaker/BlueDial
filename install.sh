@@ -222,7 +222,7 @@ build() {
 }
 
 # Reads what cargo prints and puts its progress line on the splash picture,
-# once a second: "Building [=====>    ] 594/687: i-slint-compiler, ..."
+# once a second: "Building [=====>    ] 594/687" with the names on a line below.
 progress_to_splash() {
     local piece last=-1
     while IFS= read -r -d $'\r' piece; do
@@ -233,7 +233,11 @@ progress_to_splash() {
             "Building ["*)
                 if [ "$SECONDS" != "$last" ]; then
                     last=$SECONDS
-                    show "$piece"
+                    # "Building [==>  ] 594/687" | "the pieces being built"
+                    case "$piece" in
+                        *": "*) show "${piece%%: *}|${piece#*: }" ;;
+                        *) show "$piece| " ;;
+                    esac
                 fi
                 ;;
         esac
