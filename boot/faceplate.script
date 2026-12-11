@@ -1,0 +1,22 @@
+# Faceplate's picture, filling the screen, while the system starts and stops.
+# A line of text can be shown under the name: the installer uses it to say
+# what it is doing (plymouth display-message --text="...").
+
+screen_width = Window.GetWidth();
+screen_height = Window.GetHeight();
+
+picture = Image("splash.png");
+scale = Math.Max(screen_width / picture.GetWidth(), screen_height / picture.GetHeight());
+shown = picture.Scale(picture.GetWidth() * scale, picture.GetHeight() * scale);
+backdrop = Sprite(shown);
+backdrop.SetPosition((screen_width - shown.GetWidth()) / 2, (screen_height - shown.GetHeight()) / 2, -100);
+
+note = Sprite();
+
+fun say(text) {
+    words = Image.Text(text, 0.96, 0.90, 0.78, 1, "Sans 15");
+    note.SetImage(words);
+    note.SetPosition((screen_width - words.GetWidth()) / 2, screen_height * 0.70, 100);
+}
+
+Plymouth.SetMessageFunction(say);

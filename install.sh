@@ -6,17 +6,20 @@
 #
 # What it does, in order:
 #   1. installs the packages needed to build and run (apt)
-#   2. downloads headless Plexamp into ~/plexamp
-#   3. installs the version of Node.js that this Plexamp was built for, and
+#   2. fetches Faceplate's source and puts its picture on the screen, for the
+#      rest of the install and for every start after it
+#   3. downloads headless Plexamp into ~/plexamp
+#   4. installs the version of Node.js that this Plexamp was built for, and
 #      sets Plexamp up as a service
-#   4. installs Rust if it is missing, then builds Faceplate from this repository
-#   5. installs Faceplate as a service that starts on the screen at boot
+#   5. installs Rust if it is missing, then builds Faceplate
+#   6. installs Faceplate as a service that starts on the screen at boot
 #
 # It is safe to run again: steps that are already done are skipped, and a
 # second run updates Faceplate to the latest code.
 #
 # Read it before you run it. It changes system settings: it adds two services,
-# a narrow sudo rule, and (after asking) sets the Pi to boot without a desktop.
+# a narrow sudo rule, a boot picture, and (after asking) sets the Pi to boot
+# without a desktop.
 
 set -euo pipefail
 
@@ -47,6 +50,29 @@ sudo -v || fail "sudo is needed."
 ME="$(id -un)"
 MY_ID="$(id -u)"
 
+# Faceplate draws straight to the screen, so a desktop must not be holding it.
+# Asked now, so that the rest can run unattended.
+#   DESKTOP: none (no desktop starts at boot), off (it did, and is being turned
+#   off), kept (it does, and stays)
+DESKTOP=none
+if [ "$(systemctl get-default)" != "multi-user.target" ]; then
+    echo
+    echo "This Pi starts a desktop at boot. Faceplate draws straight to the screen and"
+    echo "cannot share it with a desktop."
+    if ask "Set the Pi to start without the desktop? (Undo with: sudo systemctl set-default graphical.target)"; then
+        sudo systemctl set-default multi-user.target
+        DESKTOP=off
+    else
+        DESKTOP=kept
+    fi
+fi
+
+# A line of text under the picture on the Pi's own screen, once it is showing.
+SPLASH_UP=0
+show() {
+    if [ "$SPLASH_UP" = "1" ]; then sudo plymouth display-message --text="$1" 2>/dev/null || true; fi
+}
+
 # ---- 1. packages ----------------------------------------------------------
 
 say "Installing packages"
@@ -63,12 +89,62 @@ sudo loginctl enable-linger "$ME"
 # The screen, the touch panel and speaker buttons are reached through these groups.
 sudo usermod -aG video,render,input,audio "$ME"
 
-# ---- 2. Plexamp -----------------------------------------------------------
+# ---- 2. source and picture ------------------------------------------------
+
+if [ -f "$SOURCE/Cargo.toml" ]; then
+    say "Updating Faceplate's source in $SOURCE"
+    if [ -d "$SOURCE/.git" ]; then git -C "$SOURCE" pull --ff-only; fi
+else
+    say "Fetching Faceplate into $SOURCE"
+    git clone --depth 1 "$REPO" "$SOURCE"
+fi
+
+# The picture shown while the Pi starts, in place of the system's own. None of
+# this stops the install if it goes wrong: the player works without it.
+if [ -f "$SOURCE/ui/splash.png" ] && command -v plymouth >/dev/null; then
+    say "Setting the picture shown while the Pi starts"
+    theme=/usr/share/plymouth/themes/faceplate
+    # Already in place from an earlier run? Then the slow rebuild below is skipped.
+    same=0
+    if cmp -s "$SOURCE/ui/splash.png" "$theme/splash.png" && cmp -s "$SOURCE/boot/faceplate.script" "$theme/faceplate.script" \
+        && [ "$(sudo plymouth-set-default-theme 2>/dev/null)" = "faceplate" ]; then
+        same=1
+    fi
+    if [ "$same" = "1" ]; then
+        echo "Already set."
+    elif sudo install -d "$theme" \
+        && sudo install -m 644 "$SOURCE/boot/faceplate.plymouth" "$SOURCE/boot/faceplate.script" "$theme/" \
+        && sudo install -m 644 "$SOURCE/ui/splash.png" "$theme/splash.png"; then
+        # -R rebuilds the start-up image, so the picture is there from the first moment.
+        sudo plymouth-set-default-theme -R faceplate || echo "The picture could not be set; the system's own stays."
+        grep -qw splash /boot/firmware/cmdline.txt 2>/dev/null \
+            || echo "Note: this system does not show a picture while starting (no 'splash' in /boot/firmware/cmdline.txt)."
+    fi
+
+    # Put it on the screen now, for the rest of the install, when nothing else
+    # is using the screen. A desktop being turned off is stopped first, but only
+    # from an SSH session: stopping it from a window inside it would stop this too.
+    if [ "$DESKTOP" = "off" ] && [ -n "${SSH_CONNECTION:-}" ]; then
+        sudo systemctl stop display-manager.service 2>/dev/null || true
+        DESKTOP=stopped
+    fi
+    if [ "$DESKTOP" = "none" ] || [ "$DESKTOP" = "stopped" ]; then
+        if ! systemctl is-active --quiet faceplate 2>/dev/null && ! sudo plymouth --ping 2>/dev/null; then
+            if sudo plymouthd --mode=boot 2>/dev/null && sudo plymouth show-splash 2>/dev/null; then
+                SPLASH_UP=1
+            fi
+        fi
+    fi
+fi
+show "Installing. This takes about fifteen minutes."
+
+# ---- 3. Plexamp -----------------------------------------------------------
 
 if [ -f "$HOME/plexamp/js/index.js" ]; then
     say "Plexamp is already in ~/plexamp"
 else
     say "Downloading headless Plexamp"
+    show "Installing: fetching Plexamp"
     url="$(curl -fsSL https://plexamp.plex.tv/headless/version.json | jq -r '.updateUrl')"
     case "$url" in
         https://plexamp.plex.tv/*) ;;
@@ -81,7 +157,7 @@ else
     [ -f "$HOME/plexamp/js/index.js" ] || fail "the Plexamp download did not unpack as expected."
 fi
 
-# ---- 3. Node.js -----------------------------------------------------------
+# ---- 4. Node.js -----------------------------------------------------------
 
 # Plexamp's sound engine is built for exactly one version of Node.js and will
 # not load in any other. The engine itself says which: it carries the number of
@@ -105,6 +181,7 @@ if command -v node >/dev/null && [ "$(node -v | cut -d. -f1)" = "v$NODE_MAJOR" ]
     say "Node.js $(node -v) is already installed, which is what this Plexamp wants"
 else
     say "Installing Node.js $NODE_MAJOR (the version this Plexamp was built for)"
+    show "Installing: Node.js for Plexamp"
     curl -fsSL "https://deb.nodesource.com/setup_${NODE_MAJOR}.x" | sudo -E bash -
     sudo apt-get install -y nodejs
 fi
@@ -129,40 +206,44 @@ Restart=on-failure
 WantedBy=multi-user.target
 UNIT
 
-# ---- 4. build Faceplate ---------------------------------------------------
+# ---- 5. build Faceplate ---------------------------------------------------
 
 if ! command -v cargo >/dev/null && [ ! -x "$HOME/.cargo/bin/cargo" ]; then
     say "Installing Rust"
+    show "Installing: Rust, to build Faceplate"
     curl --proto '=https' --tlsv1.2 -fsSL https://sh.rustup.rs | sh -s -- -y --profile minimal
 fi
 export PATH="$HOME/.cargo/bin:$PATH"
 
-if [ -f "$SOURCE/Cargo.toml" ]; then
-    say "Updating Faceplate's source in $SOURCE"
-    if [ -d "$SOURCE/.git" ]; then git -C "$SOURCE" pull --ff-only; fi
-else
-    say "Fetching Faceplate into $SOURCE"
-    git clone --depth 1 "$REPO" "$SOURCE"
-fi
-
+show "Installing: building Faceplate. This is the long part, about ten minutes."
 say "Building Faceplate (about ten minutes the first time on a Pi 5, longer on a Pi 4)"
 (cd "$SOURCE" && CARGO_PROFILE_RELEASE_LTO=off cargo build --release -j 2)
 
-# ---- 5. install Faceplate -------------------------------------------------
+# ---- 6. install Faceplate -------------------------------------------------
 
 say "Installing Faceplate"
+show "Nearly there"
 sudo install -m 755 "$SOURCE/target/release/faceplate" /usr/local/bin/faceplate
 
 sudo tee /etc/systemd/system/faceplate.service >/dev/null <<UNIT
 [Unit]
 Description=Faceplate touch screen for Plexamp
-After=plexamp.service systemd-user-sessions.service
+After=plexamp.service systemd-user-sessions.service plymouth-start.service
 Wants=plexamp.service
+# Faceplate takes the screen over from the start-up picture itself (below), so
+# the system must not clear that picture first and show a console in between.
+Conflicts=plymouth-quit.service
+After=plymouth-quit.service
+OnFailure=plymouth-quit.service
 
 [Service]
 User=$ME
 Environment=SLINT_BACKEND=linuxkms-femtovg
+# The start-up picture lets go of the screen but stays on it...
+ExecStartPre=+-/usr/bin/plymouth deactivate
 ExecStart=/usr/local/bin/faceplate
+# ...and is dismissed once Faceplate has had time to draw over it.
+ExecStartPost=+-/bin/sh -c 'plymouth --ping && { sleep 5; plymouth quit --retain-splash; }'
 Restart=always
 RestartSec=2
 
@@ -186,22 +267,23 @@ rm -f "$rule"
 sudo systemctl daemon-reload
 sudo systemctl enable plexamp faceplate
 
-# Faceplate draws straight to the screen, so a desktop must not be holding it.
-if [ "$(systemctl get-default)" != "multi-user.target" ]; then
-    echo
-    echo "This Pi starts a desktop at boot. Faceplate draws straight to the screen and"
-    echo "cannot share it with a desktop."
-    if ask "Set the Pi to start without the desktop? (Undo with: sudo systemctl set-default graphical.target)"; then
-        sudo systemctl set-default multi-user.target
-        say "Done. Restart the Pi to finish: sudo reboot"
-        exit 0
-    fi
+if [ "$DESKTOP" = "kept" ]; then
     say "Left as it is. Faceplate is installed but will not appear until the desktop is off."
+    exit 0
+fi
+if [ "$DESKTOP" = "off" ]; then
+    # The desktop is still on the screen: it goes at the next start.
+    say "Done. Restart the Pi to finish: sudo reboot"
     exit 0
 fi
 
 sudo systemctl restart plexamp || true
 sudo systemctl restart faceplate
+# Should the picture still be up (Faceplate did not start), take it down.
+if [ "$SPLASH_UP" = "1" ]; then
+    sleep 2
+    if sudo plymouth --ping 2>/dev/null; then sudo plymouth quit 2>/dev/null || true; fi
+fi
 
 say "Done"
 echo "The screen should now show a short code. On a phone, go to plex.tv/link,"

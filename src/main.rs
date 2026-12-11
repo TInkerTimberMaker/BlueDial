@@ -4,6 +4,7 @@
 //!   PLEXAMP_URL           Plexamp's local API (default http://127.0.0.1:32500)
 //!   PLEXAMP_SETTINGS_DIR  Plexamp settings folder (default ~/.local/share/Plexamp/Settings)
 //!   PLEXAMP_SETTINGS_SSH  development: read those settings from user@host over SSH
+//!   FACEPLATE_SPLASH        development: show the starting picture even with the switches below
 //!   FACEPLATE_PAGE          development: page to open on (0 now playing, 1 home, 2 settings, 3 queue, 4 library, 5 search, 6 tuner)
 //!   FACEPLATE_SNAPSHOT      development: save a PNG of the window to this path after
 //!                         FACEPLATE_SNAPSHOT_AFTER seconds (default 5), then exit
@@ -366,25 +367,34 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let equalizer = equalizer.clone();
         move || drop(equalizer.send(EqRequest::Load))
     });
+    // The starting picture, except where a development switch wants a page straight away.
+    ui.set_splash_wanted(
+        std::env::var_os("FACEPLATE_SPLASH").is_some()
+            || (std::env::var_os("FACEPLATE_SNAPSHOT").is_none() && std::env::var_os("FACEPLATE_PAGE").is_none() && std::env::var_os("FACEPLATE_TAPS").is_none()),
+    );
+    ui.set_eq_presets(ModelRc::new(VecModel::from(EQ_PRESETS.iter().map(|(name, _)| slint::SharedString::from(*name)).collect::<Vec<_>>())));
     ui.on_eq_changed({
         let (equalizer, weak) = (equalizer.clone(), ui.as_weak());
         move || {
             let Some(ui) = weak.upgrade() else { return };
             let levels: Vec<f32> = ui.get_eq_values().iter().collect();
             ui.set_eq_curve(ModelRc::new(VecModel::from(eq_response(&levels))));
+            ui.set_eq_preset(eq_preset(&levels));
             drop(equalizer.send(EqRequest::Levels(levels)))
         }
     });
-    ui.on_eq_flat({
+    ui.on_eq_choose({
         let (equalizer, weak) = (equalizer.clone(), ui.as_weak());
-        move || {
+        move |which| {
             let Some(ui) = weak.upgrade() else { return };
+            let Some((_, preset)) = EQ_PRESETS.get(which as usize) else { return };
             let levels = ui.get_eq_values();
-            for band in 0..levels.row_count() {
-                levels.set_row_data(band, 0.0);
+            for (band, level) in preset.iter().enumerate() {
+                levels.set_row_data(band, *level);
             }
-            ui.set_eq_curve(ModelRc::new(VecModel::from(vec![0.0f32; EQ_CURVE_POINTS])));
-            drop(equalizer.send(EqRequest::Levels(vec![0.0; EQ_BANDS])))
+            ui.set_eq_curve(ModelRc::new(VecModel::from(eq_response(preset))));
+            ui.set_eq_preset(which);
+            drop(equalizer.send(EqRequest::Levels(preset.to_vec())))
         }
     });
     ui.on_eq_toggle({
@@ -638,7 +648,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     // The jukebox: guests' phones add songs and vote through a small web page.
     let guests = Arc::new(jukebox::Shared::default());
-    guests.on.store(std::fs::read_to_string(local_setting_file(JUKEBOX_KEY)).is_ok_and(|saved| saved.trim() == "on"), Ordering::Relaxed);
+    // On until it is switched off.
+    guests.on.store(std::fs::read_to_string(local_setting_file(JUKEBOX_KEY)).map_or(true, |saved| saved.trim() != "off"), Ordering::Relaxed);
     show_jukebox(&ui, &guests);
     ui.on_set_jukebox({
         let (guests, weak) = (guests.clone(), ui.as_weak());
@@ -655,7 +666,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         }
     });
     // Which of its three faces the meters card last showed.
-    ui.set_vu_view(std::fs::read_to_string(local_setting_file(VU_VIEW)).ok().and_then(|saved| saved.trim().parse().ok()).filter(|view| (0..3).contains(view)).unwrap_or(0));
+    // Until one is chosen: the large needles over the left and right lamp strips.
+    ui.set_vu_view(std::fs::read_to_string(local_setting_file(VU_VIEW)).ok().and_then(|saved| saved.trim().parse().ok()).filter(|view| (0..3).contains(view)).unwrap_or(1));
     ui.on_vu_view_changed(|view| save_local_choice(VU_VIEW, &view.to_string()));
     show_cards(&ui, &saved_cards());
     ui.on_card_toggle({
@@ -1519,6 +1531,42 @@ fn eq_response(levels: &[f32]) -> Vec<f32> {
         .collect()
 }
 
+/// Ready-made equalizer settings: a name and the ten levels in decibels, bass
+/// first. Nothing past 7.5 dB, which leaves the faders some travel either way.
+const EQ_PRESETS: &[(&str, [f32; EQ_BANDS])] = &[
+    ("Flat", [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]),
+    ("Signature", [2.5, 7.0, 4.0, 1.5, -1.5, -3.0, 0.5, 5.5, 6.0, 2.5]),
+    ("Rock", [6.0, 5.0, 3.5, 1.0, -1.5, -2.0, 1.0, 4.0, 6.0, 7.0]),
+    ("Pop", [-1.5, 1.0, 4.0, 6.0, 5.0, 2.0, 0.0, 1.5, 3.0, 3.5]),
+    ("Jazz", [4.5, 3.5, 1.5, 2.5, -1.5, -1.5, 0.0, 2.0, 3.5, 4.5]),
+    ("Classical", [4.5, 3.5, 2.0, 0.0, 0.0, 0.0, -1.0, 1.5, 3.5, 5.0]),
+    ("Acoustic", [4.5, 4.5, 3.0, 1.5, 1.5, 1.5, 3.0, 4.5, 3.5, 2.0]),
+    ("Electronic", [7.0, 6.0, 2.0, 0.0, -3.0, 1.5, 0.0, 2.0, 6.0, 7.0]),
+    ("Vocal", [-4.5, -3.0, -1.5, 1.5, 4.5, 6.0, 6.0, 4.5, 1.5, 0.0]),
+    ("Spoken Word", [-6.0, -4.5, -1.5, 1.5, 4.5, 6.0, 5.0, 3.0, 0.0, -3.0]),
+    ("Bass Boost", [7.5, 6.5, 5.0, 2.5, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]),
+    ("Treble Boost", [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 2.5, 5.0, 6.5, 7.5]),
+    ("Loudness", [7.5, 5.5, 3.0, 0.0, -1.5, -1.5, 0.0, 3.0, 5.5, 7.0]),
+];
+/// The setting a new player starts with: the project's own.
+const EQ_FIRST: usize = 1;
+/// Kept once the starting setting has been dealt with, so it is only ever offered once.
+const EQ_STARTED: &str = "eq-started";
+
+/// What a player seen for the first time should have its faders set to: the
+/// starting setting, but only where nobody has touched them yet.
+fn eq_to_start(levels: &[f32], started: bool) -> Option<[f32; EQ_BANDS]> {
+    (!started && levels.iter().all(|level| *level == 0.0)).then_some(EQ_PRESETS[EQ_FIRST].1)
+}
+
+/// Which ready-made setting the faders match, or -1 when they have been set by hand.
+fn eq_preset(levels: &[f32]) -> i32 {
+    EQ_PRESETS
+        .iter()
+        .position(|(_, preset)| levels.len() == EQ_BANDS && preset.iter().zip(levels).all(|(a, b)| (a - b).abs() < 0.06))
+        .map_or(-1, |found| found as i32)
+}
+
 enum EqRequest {
     Load,
     Levels(Vec<f32>),
@@ -1567,9 +1615,19 @@ fn apply_equalizer(client: &Client, request: EqRequest, ui: &Weak<AppWindow>) {
         EqRequest::Levels(levels) => client.set_setting("equalizerValues", &eq_text(&levels)),
         EqRequest::On(on) => client.set_setting("equalizer", if on { "true" } else { "false" }),
         EqRequest::Load => client.settings().map(|settings| {
-            let (levels, on) = (eq_levels(&settings), settings["equalizer"].as_bool().unwrap_or(false));
+            let (mut levels, on) = (eq_levels(&settings), settings["equalizer"].as_bool().unwrap_or(false));
+            // A player seen for the first time gets the starting setting on its faders,
+            // unless they have been moved already. The equalizer's switch is left as it is.
+            let started = local_setting_file(EQ_STARTED);
+            if let Some(first) = eq_to_start(&levels, started.exists()) {
+                if client.set_setting("equalizerValues", &eq_text(&first)).is_ok() {
+                    levels = first.to_vec();
+                }
+            }
+            let _ = write_whole(&started, "1");
             let _ = ui.upgrade_in_event_loop(move |ui| {
                 ui.set_eq_curve(ModelRc::new(VecModel::from(eq_response(&levels))));
+                ui.set_eq_preset(eq_preset(&levels));
                 ui.set_eq_values(ModelRc::new(VecModel::from(levels)));
                 ui.set_eq_on(on);
                 ui.set_eq_ready(true);
@@ -2838,6 +2896,25 @@ mod tests {
         assert!(brightest > 0.95);
         // Cycles last seven to ten seconds, so a minute holds five to eight changes.
         assert!((5..=8).contains(&changes), "{changes}");
+    }
+
+    #[test]
+    fn ready_made_equalizer_settings_are_distinct_gentle_and_recognised() {
+        for (which, (name, levels)) in EQ_PRESETS.iter().enumerate() {
+            assert!(levels.iter().all(|level| level.abs() <= 7.5), "{name} goes past 7.5 dB");
+            // What comes back from Plexamp, rounded to a tenth, is still recognised as the same one.
+            let back = eq_levels(&serde_json::from_str(&format!("{{\"equalizerValues\":[{}]}}", eq_text(levels))).unwrap());
+            assert_eq!(eq_preset(&back), which as i32, "{name}");
+        }
+        assert_eq!(EQ_PRESETS[0].0, "Flat");
+        assert_eq!(eq_preset(&[0.0; EQ_BANDS]), 0);
+        assert_eq!(eq_preset(&[6.0, 5.0, 3.5, 1.0, -1.5, -2.0, 1.0, 4.0, 6.0, 6.5]), -1);
+        // A new player's untouched faders get the project's own setting, once.
+        assert_eq!(EQ_PRESETS[EQ_FIRST].0, "Signature");
+        assert_eq!(eq_to_start(&[0.0; EQ_BANDS], false), Some(EQ_PRESETS[EQ_FIRST].1));
+        assert_eq!(eq_to_start(&[0.0; EQ_BANDS], true), None);
+        assert_eq!(eq_to_start(&[0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0], false), None);
+        assert_eq!(eq_preset(&[0.0; 3]), -1);
     }
 
     #[test]

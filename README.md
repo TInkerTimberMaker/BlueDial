@@ -15,7 +15,7 @@ Faceplate is an independent project. It is not made by, endorsed by or affiliate
 | ![Library tuner](docs/screenshots/tuner.jpg) | ![Home](docs/screenshots/home.jpg) |
 | **Library tuner.** Genres and decades from your own library sit on an FM dial. Tune with the knob or the presets; there is static between stations. | **Home.** Plexamp's stations, recently added and recently played albums, and stations you have saved from a song. |
 | ![Equalizer](docs/screenshots/equalizer.jpg) | ![Library](docs/screenshots/library.jpg) |
-| **Equalizer.** Ten bands, kept by Plexamp. | **Library.** Artists, albums, tracks, playlists, genres, styles, moods, labels and folders, with search. |
+| **Equalizer.** Ten bands, with ready-made settings such as Rock, Jazz and Vocal. | **Library.** Artists, albums, tracks, playlists, genres, styles, moods, labels and folders, with search. |
 
 Also:
 
@@ -62,7 +62,7 @@ That screen reports its size by itself, and on a fresh Raspberry Pi OS it worked
 
 ### The quick way
 
-The installer sets up everything on a fresh Raspberry Pi OS: the packages, Node.js, Plexamp, Rust, Faceplate and the services that start them at boot. It asks before it turns the desktop off.
+The installer sets up everything on a fresh Raspberry Pi OS: the packages, Node.js, Plexamp, Rust, Faceplate and the services that start them at boot. It asks before it turns the desktop off, and it replaces the picture the Pi shows while starting with Faceplate's own.
 
 Read [install.sh](install.sh) first. It is short, and you should not run a script from the internet that you have not looked at. Then, on the Pi:
 
@@ -158,7 +158,7 @@ cd ~/faceplate && CARGO_PROFILE_RELEASE_LTO=off ~/.cargo/bin/cargo build --relea
 sudo install -m 755 ~/faceplate/target/release/faceplate /usr/local/bin/faceplate
 ```
 
-**5. The Faceplate service.** Create `/etc/systemd/system/faceplate.service`, again with your own user name:
+**5. The Faceplate service.** Create `/etc/systemd/system/faceplate.service`, again with your own user name. (The installer's version has a few more lines, which hand the screen over from the start-up picture without a flash of console; see [install.sh](install.sh) if you want them.)
 
 ```ini
 [Unit]
@@ -218,7 +218,7 @@ Then set the sound:
 
 - **Now Playing**: swipe sideways to move between cards (up next, jukebox, meters, equalizer, stats). Choose which cards appear, and in what order, under **Settings > Cards**.
 - **Tuner**: turn the knob or drag the dial. Hold a preset key to store the station that is on. Each station follows a clock, so coming back to one finds it further along, like a broadcast. The stations are listed in [docs/tuner-stations.md](docs/tuner-stations.md); a station with nothing in your library is left off the dial.
-- **Jukebox**: switch it on from its card or **Settings > Jukebox**, and guests on your Wi-Fi scan the code.
+- **Jukebox**: guests on your Wi-Fi scan the code on its card. It is on to begin with; switch it off on the card or under **Settings > Jukebox**.
 - **Settings > Plex account**: who is signed in, and Sign out.
 - **From a laptop**: Plexamp's own web page is at `http://raspberrypi.local:32500` (use your Pi's name in place of `raspberrypi`). Raspberry Pi OS announces that name on the network by itself.
 
@@ -244,6 +244,12 @@ sudo systemctl disable --now faceplate
 
 ```bash
 sudo rm /etc/systemd/system/faceplate.service /usr/local/bin/faceplate /etc/sudoers.d/faceplate
+```
+
+To put the system's own start-up picture back (on Raspberry Pi OS it is called `pix`):
+
+```bash
+sudo plymouth-set-default-theme -R pix
 ```
 
 Faceplate's own settings are in `~/.config/faceplate`. Plexamp is untouched; remove its service and `~/plexamp` the same way if you want it gone. To bring the desktop back: `sudo systemctl set-default graphical.target`.
