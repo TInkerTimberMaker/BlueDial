@@ -56,7 +56,7 @@ hdmi_mode=87
 display_auto_detect=0
 ```
 
-That screen does report its size by itself, so it may well work without them; they are shown as a known-good starting point for a screen that comes up blank or at the wrong size. Restart the Pi after changing the file.
+That screen reports its size by itself, and on a fresh Raspberry Pi OS it worked without any of these lines. They are shown as a known-good starting point for a screen that comes up blank or at the wrong size. Restart the Pi after changing the file.
 
 ## Install
 
@@ -83,7 +83,7 @@ sudo apt update
 ```
 
 ```bash
-sudo apt install -y build-essential pkg-config git curl jq bzip2 libfontconfig-dev libxkbcommon-dev libinput-dev libudev-dev libgbm-dev libdrm-dev libegl-dev libgles-dev pipewire pipewire-pulse wireplumber pulseaudio-utils libspa-0.2-bluetooth bluez
+sudo apt install -y build-essential pkg-config git curl jq bzip2 libfontconfig-dev libxkbcommon-dev libinput-dev libudev-dev libgbm-dev libdrm-dev libegl-dev libgles-dev pipewire pipewire-pulse pipewire-alsa wireplumber pulseaudio-utils libspa-0.2-bluetooth bluez
 ```
 
 Let the sound server run from boot without anyone logging in, and give your user access to the screen and touch panel:
@@ -258,7 +258,7 @@ journalctl -u faceplate -n 50
 
 **It says it can't reach Plexamp.** Plexamp is not running or not signed in. Look at **Settings > Plex account**, or try **Settings > Restart Plexamp**.
 
-**Music plays but the meters do not move.** Plexamp's audio output is set to a device directly. Set it to **Default** under **Settings > Plexamp settings**.
+**The meters do not follow the music, or a Bluetooth speaker connects but stays silent.** Plexamp is playing straight to a sound device and not through the Pi's sound server. Set its audio output to **Default** under **Settings > Plexamp settings**. If it already is, check that the `pipewire-alsa` package is installed (it is what sends "Default" through the sound server), then use **Settings > Restart Plexamp**.
 
 **The tuner has few stations.** Stations are built from your library's genre and style tags and release years, so a library with sparse tags has a sparse dial. "More like this" radio from a song works best once your Plex server has finished its sonic analysis.
 

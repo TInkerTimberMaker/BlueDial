@@ -55,7 +55,7 @@ sudo apt-get install -y \
     build-essential pkg-config git curl jq bzip2 ca-certificates \
     libfontconfig-dev libxkbcommon-dev libinput-dev libudev-dev \
     libgbm-dev libdrm-dev libegl-dev libgles-dev \
-    pipewire pipewire-pulse wireplumber pulseaudio-utils libspa-0.2-bluetooth \
+    pipewire pipewire-pulse pipewire-alsa wireplumber pulseaudio-utils libspa-0.2-bluetooth \
     bluez
 
 # The sound server runs for this user from boot, without anyone logging in.

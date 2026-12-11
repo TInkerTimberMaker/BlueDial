@@ -67,7 +67,7 @@ pub struct Shared {
     pub reset: AtomicBool,
 }
 
-/// The address guests open, e.g. "http://192.168.1.30:8090", if this machine is on a network.
+/// The address guests open, e.g. "http://192.168.1.56:8090", if this machine is on a network.
 pub fn address() -> Option<String> {
     // Connecting a UDP socket sends nothing; it only picks the outgoing interface.
     let socket = UdpSocket::bind("0.0.0.0:0").ok()?;
@@ -946,7 +946,7 @@ mod tests {
 
     #[test]
     fn makes_a_square_code() {
-        let (pixels, width, height) = qr("http://192.168.1.30:8090").unwrap();
+        let (pixels, width, height) = qr("http://192.168.1.56:8090").unwrap();
         assert_eq!(width, height);
         assert_eq!(pixels.len(), (width * height * 4) as usize);
     }

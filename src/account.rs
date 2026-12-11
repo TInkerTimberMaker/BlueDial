@@ -368,7 +368,7 @@ mod tests {
 
     #[test]
     fn saved_values_lose_their_kind_letter() {
-        assert_eq!(value("SHifi").as_deref(), Some("Hifi"));
+        assert_eq!(value("SShopamp").as_deref(), Some("Shopamp"));
         assert_eq!(value("N166946329\n").as_deref(), Some("166946329"));
         assert_eq!(value("Btrue").as_deref(), Some("true"));
         assert_eq!(value("\"quoted\"").as_deref(), Some("quoted"));

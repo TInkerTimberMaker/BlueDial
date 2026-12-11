@@ -1824,8 +1824,13 @@ fn local_choice(key: &str) -> usize {
     let saved = std::fs::read_to_string(local_setting_file(key)).unwrap_or_default();
     local_setting(key)
         .and_then(|(_, _, choices)| choices.iter().position(|(value, _, _)| *value == saved.trim()))
-        // Until one is chosen: the first on the list, except that the screensaver starts as Flying Tapesters.
-        .unwrap_or(if key == SAVER_KEY { 2 } else { 0 })
+        // Until one is chosen: the first on the list, except that the screensaver starts as
+        // Flying Tapesters and the theme as Blue Dial Real.
+        .unwrap_or(match key {
+            SAVER_KEY => 2,
+            THEME_KEY => 7,
+            _ => 0,
+        })
 }
 
 /// Write a whole file so that a power cut leaves either the old one or the new
