@@ -1,0 +1,256 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#1d1a1c">
+<title>Jukebox</title>
+<style>
+  :root { --bg:#1d1a1c; --panel:#2a2528; --line:#3d363a; --text:#f4ecdf; --dim:#b3a79c; --accent:#f0a35e; --on:#22180f; }
+  * { box-sizing:border-box; -webkit-tap-highlight-color:transparent; }
+  html, body { margin:0; background:var(--bg); color:var(--text); font:16px/1.35 -apple-system, system-ui, "Segoe UI", Roboto, sans-serif; }
+  body { padding:0 0 calc(24px + env(safe-area-inset-bottom)); max-width:640px; margin:0 auto; }
+  header { padding:18px 18px 6px; }
+  h1 { font-size:26px; margin:0; letter-spacing:-.4px; }
+  h2 { font-size:13px; letter-spacing:1.4px; text-transform:uppercase; color:var(--dim); margin:22px 18px 8px; font-weight:700; }
+  .now { margin:10px 14px 0; padding:12px; background:var(--panel); border:1px solid var(--line); border-radius:12px; }
+  .now .top { display:flex; gap:14px; align-items:center; }
+  .bar { height:6px; border-radius:3px; background:var(--line); margin-top:12px; overflow:hidden; }
+  .bar i { display:block; height:100%; width:0; background:var(--accent); border-radius:3px; transition:width .5s linear; }
+  .times { display:flex; justify-content:space-between; margin-top:5px; font-size:12px; color:var(--dim); font-variant-numeric:tabular-nums; }
+  .now img, .now .blank { width:76px; height:76px; border-radius:8px; background:#3a3336; flex:none; object-fit:cover; }
+  .now b { display:block; font-size:19px; }
+  .dim { color:var(--dim); font-size:14px; }
+  .tag { color:var(--accent); font-size:12px; font-weight:700; letter-spacing:1.2px; text-transform:uppercase; }
+  .search { position:sticky; top:0; z-index:2; background:var(--bg); padding:12px 14px 8px; display:flex; gap:8px; align-items:center; }
+  .search #back { display:none; min-width:0; height:48px; padding:0 14px 0 10px; border-radius:10px; }
+  .search.busy #back { display:block; }
+  .search input { flex:1; min-width:0; width:100%; font-size:17px; padding:13px 14px; border-radius:10px; border:1px solid var(--line); background:var(--panel); color:var(--text); outline:none; }
+  .search input:focus { border-color:var(--accent); }
+  ul { list-style:none; margin:0; padding:0 14px; }
+  li { display:flex; align-items:center; gap:12px; padding:9px 0; border-bottom:1px solid var(--line); min-height:64px; }
+  li img { width:46px; height:46px; border-radius:6px; background:#3a3336; flex:none; object-fit:cover; }
+  li .words { flex:1; min-width:0; }
+  li .words div { white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+  li .words .t { font-weight:650; }
+  button { font:inherit; font-weight:700; border-radius:22px; border:1px solid var(--line); background:var(--panel); color:var(--text); min-width:76px; height:44px; padding:0 14px; flex:none; }
+  button.go { background:var(--accent); border-color:var(--accent); color:var(--on); }
+  button.done { color:var(--accent); border-color:var(--accent); }
+  .votes { display:flex; align-items:center; gap:4px; flex:none; }
+  .votes button { min-width:46px; width:46px; padding:0; }
+  .votes button.mine { background:var(--accent); border-color:var(--accent); color:var(--on); }
+  .votes span { min-width:30px; text-align:center; font-weight:700; font-variant-numeric:tabular-nums; }
+  .votes span.up { color:var(--accent); }
+  .votes span.down { color:var(--dim); }
+  button:disabled { opacity:.55; }
+  .note { margin:14px 18px; color:var(--dim); }
+  .tabs { display:flex; gap:6px; padding:2px 14px 4px; }
+  .tabs button, .kinds button { flex:1; min-width:0; height:40px; border-radius:10px; padding:0 6px; color:var(--dim); }
+  .tabs button.on { color:var(--on); background:var(--accent); border-color:var(--accent); }
+  .kinds { display:flex; gap:6px; padding:10px 14px 4px; }
+  .kinds button { height:36px; font-size:14px; background:none; }
+  .kinds button.on { color:var(--accent); border-color:var(--accent); }
+  .crumb { display:flex; align-items:center; gap:10px; padding:10px 14px 4px; }
+  .crumb button { min-width:0; height:40px; border-radius:10px; padding:0 14px 0 10px; }
+  .crumb .words { min-width:0; }
+  .crumb .words div { white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+  li.open { cursor:pointer; }
+  li.open::after { content:"›"; color:var(--dim); font-size:24px; padding:0 6px; flex:none; }
+  li.plain { min-height:52px; }
+  #az { display:none; position:fixed; right:0; top:50%; transform:translateY(-50%); z-index:3; padding:6px 0; touch-action:none; user-select:none; -webkit-user-select:none; }
+  #az.show { display:block; }
+  #az span { display:block; width:30px; height:min(19px, 2.6vh); line-height:min(19px, 2.6vh); text-align:center; font-size:11px; font-weight:700; color:var(--accent); }
+  #az span.none { color:var(--line); }
+  #library.lettered ul { padding-right:32px; }
+  #library li { scroll-margin-top:76px; }
+  #big { display:none; position:fixed; left:50%; top:50%; transform:translate(-50%,-50%); z-index:4; width:96px; height:96px; line-height:96px; text-align:center; font-size:48px; font-weight:700; border-radius:18px; background:var(--text); color:var(--on); pointer-events:none; }
+  #big.show { display:block; }
+  #toast { position:fixed; left:50%; bottom:calc(22px + env(safe-area-inset-bottom)); transform:translateX(-50%); background:var(--text); color:var(--on); padding:11px 18px; border-radius:22px; font-weight:650; opacity:0; transition:opacity .2s; pointer-events:none; max-width:90%; text-align:center; }
+  #toast.show { opacity:1; }
+</style>
+</head>
+<body>
+<header><h1>Jukebox</h1><div class="dim">Pick what plays next. Vote songs up to hear them sooner, or down to push them back.</div></header>
+<div class="search" id="bar"><button id="back" aria-label="Back from search">‹ Back</button><input id="q" type="search" placeholder="Search for a song" autocomplete="off" autocorrect="off" spellcheck="false" enterkeyhint="search"></div>
+<div id="found"></div>
+<div id="main">
+  <div class="tabs" id="tabs"><button data-tab="queue" class="on">Queue</button><button data-tab="related">Related</button><button data-tab="library">Library</button></div>
+  <div id="queue">
+    <div id="now"></div>
+    <h2>Up next</h2>
+    <ul id="next"></ul>
+  </div>
+  <div id="related" style="display:none"></div>
+  <div id="library" style="display:none"></div>
+</div>
+<div id="az"></div><div id="big"></div>
+<div id="toast"></div>
+<script>
+const $ = id => document.getElementById(id);
+let guest = localStorage.getItem('guest');
+if (!guest) { guest = Math.random().toString(36).slice(2) + Date.now().toString(36); localStorage.setItem('guest', guest); }
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+async function api(path, method) {
+  const r = await fetch(path, { method: method || 'GET', headers: { 'X-Guest': guest }, cache: 'no-store' });
+  let body = {};
+  try { body = await r.json(); } catch (e) {}
+  if (!r.ok) throw new Error(body.error || 'That did not work');
+  return body;
+}
+let toastTimer;
+function toast(words) {
+  $('toast').textContent = words; $('toast').classList.add('show');
+  clearTimeout(toastTimer); toastTimer = setTimeout(() => $('toast').classList.remove('show'), 2600);
+}
+const art = t => t.art ? `<img loading="lazy" alt="" src="${esc(t.art)}">` : '<img alt="">';
+// Where the song had got to when the player last said, and when that was.
+let at = null;
+const clock = ms => { const s = Math.max(0, Math.floor(ms / 1000)); return Math.floor(s / 60) + ':' + String(s % 60).padStart(2, '0'); };
+function tick() {
+  const fill = $('fill'); if (!at || !fill) return;
+  const ms = Math.min(at.duration, at.position + (at.playing ? Date.now() - at.when : 0));
+  fill.style.width = (at.duration ? 100 * ms / at.duration : 0) + '%';
+  $('gone').textContent = clock(ms); $('whole').textContent = clock(at.duration);
+  // The song has run out: ask what is playing now.
+  if (at.playing && at.duration && ms >= at.duration && !at.asked) { at.asked = true; setTimeout(refresh, 1200); }
+}
+function showState(s) {
+  const same = at && s.now && at.title === s.now.title && $('fill');
+  at = s.now && s.now.duration > 0 ? { title: s.now.title, position: s.now.position, duration: s.now.duration, playing: s.now.playing, when: Date.now() } : null;
+  if (same) {
+    // Same song: leave the card in place so the bar keeps moving smoothly.
+    $('tag').textContent = s.now.playing ? 'Now playing' : 'Paused';
+  } else {
+    $('now').innerHTML = s.now
+      ? `<div class="now"><div class="top">${s.now.art ? `<img alt="" src="${esc(s.now.art)}">` : '<div class="blank"></div>'}<div style="min-width:0"><div class="tag" id="tag">${s.now.playing ? 'Now playing' : 'Paused'}</div><b>${esc(s.now.title)}</b><div class="dim">${esc(s.now.artist)}</div></div></div>` +
+        (at ? '<div class="bar"><i id="fill"></i></div><div class="times"><span id="gone"></span><span id="whole"></span></div>' : '') + '</div>'
+      : '<p class="note">Nothing is playing yet. Search for a song to start.</p>';
+  }
+  tick();
+  $('next').innerHTML = s.next.length ? s.next.map(t =>
+    `<li>${art(t)}<div class="words"><div class="t">${esc(t.title)}</div><div class="dim">${esc(t.artist)}</div></div>` +
+    `<div class="votes"><button class="${t.mine > 0 ? 'mine' : ''}" data-vote="${esc(t.id)}" data-way="up" aria-label="Vote up">▲</button>` +
+    `<span class="${t.score > 0 ? 'up' : t.score < 0 ? 'down' : ''}">${t.score > 0 ? '+' + t.score : t.score}</span>` +
+    `<button class="${t.mine < 0 ? 'mine' : ''}" data-vote="${esc(t.id)}" data-way="down" aria-label="Vote down">▼</button></div></li>`).join('')
+    : '<li class="dim">Nothing queued after this.</li>';
+}
+const songRow = t => `<li>${art(t)}<div class="words"><div class="t">${esc(t.title)}</div><div class="dim">${esc(t.artist)}${t.album ? ' · ' + esc(t.album) : ''}</div></div>` +
+  (t.queued ? '<button class="done" disabled>Queued</button>' : `<button class="go" data-add="${esc(t.key)}">Add</button>`) + '</li>';
+let tab = 'queue', relatedFor = null;
+// The library: which list is showing, and the trail of artist / genre / album opened from it.
+let kind = 'artists', trail = [], libAsked = 0;
+// The A–Z strip beside a long list: shown for all artists or all albums.
+const LETTERS = '#ABCDEFGHIJKLMNOPQRSTUVWXYZ';
+let lettered = false;
+function showStrip() {
+  const on = lettered && tab === 'library' && !trail.length && !$('q').value.trim();
+  $('az').classList.toggle('show', on);
+  $('library').classList.toggle('lettered', on);
+}
+let bigTimer;
+function jump(x, y) {
+  const s = document.elementFromPoint(x, y);
+  if (!s || s.parentNode !== $('az') || s.classList.contains('none')) return;
+  const row = document.querySelector(`#library li[data-letter="${s.textContent}"]`);
+  if (row) row.scrollIntoView();
+  $('big').textContent = s.textContent; $('big').classList.add('show');
+  clearTimeout(bigTimer); bigTimer = setTimeout(() => $('big').classList.remove('show'), 500);
+}
+$('az').addEventListener('pointerdown', e => { e.preventDefault(); jump(e.clientX, e.clientY); });
+$('az').addEventListener('pointermove', e => { if (e.buttons || e.pointerType === 'touch') jump(e.clientX, e.clientY); });
+function showTab(name) {
+  tab = name;
+  for (const b of $('tabs').children) b.classList.toggle('on', b.dataset.tab === name);
+  for (const id of ['queue', 'related', 'library']) $(id).style.display = id === name ? '' : 'none';
+  if (name === 'queue') refresh();
+  if (name === 'related') showRelated(true);
+  if (name === 'library' && !$('library').innerHTML) showLibrary();
+  showStrip();
+}
+async function showRelated(fresh) {
+  if (fresh) $('related').innerHTML = '<p class="note">Finding songs like this one…</p>';
+  try {
+    const r = await api('/api/related');
+    relatedFor = at ? at.title : null;
+    $('related').innerHTML = r.tracks.length
+      ? `<h2>Like ${esc(r.title)}</h2><ul>${r.tracks.map(songRow).join('')}</ul>`
+      : `<p class="note">${r.title ? 'Nothing related was found for this song.' : 'Nothing is playing yet.'}</p>`;
+  } catch (e) { $('related').innerHTML = `<p class="note">${esc(e.message)}</p>`; }
+}
+async function showLibrary() {
+  const here = trail[trail.length - 1], mine = ++libAsked;
+  const head = here
+    ? `<div class="crumb"><button data-up="1" aria-label="Back">‹ Back</button><div class="words"><div class="t"><b>${esc(here.title)}</b></div>${here.sub ? `<div class="dim">${esc(here.sub)}</div>` : ''}</div></div>`
+    : `<div class="kinds">${['artists', 'albums', 'genres'].map(k => `<button data-kind="${k}" class="${k === kind ? 'on' : ''}">${k[0].toUpperCase() + k.slice(1)}</button>`).join('')}</div>`;
+  $('library').innerHTML = head + '<p class="note">Loading…</p>';
+  lettered = false; showStrip();
+  try {
+    const r = await api('/api/browse?' + (here ? here.ask : 'list=' + kind));
+    if (mine !== libAsked) return;
+    // The first row under each letter carries it, for the strip to find.
+    const have = new Set();
+    const mark = x => x.letter && !have.has(x.letter) ? (have.add(x.letter), ` data-letter="${x.letter}"`) : '';
+    const rows = r.rows.map(x => x.kind === 'track' ? songRow(x)
+      : `<li${mark(x)} class="open${x.kind === 'genre' ? ' plain' : ''}" data-open="${x.kind}=${esc(x.key)}" data-title="${esc(x.title)}" data-sub="${esc(x.sub || '')}">${x.kind === 'genre' ? '' : art(x)}<div class="words"><div class="t">${esc(x.title)}</div>${x.sub ? `<div class="dim">${esc(x.sub)}</div>` : ''}</div></li>`);
+    $('library').innerHTML = head + (rows.length ? `<ul>${rows.join('')}</ul>` : '<p class="note">Nothing here.</p>');
+    lettered = !here && have.size > 1;
+    $('az').innerHTML = [...LETTERS].map(l => `<span class="${have.has(l) ? '' : 'none'}">${l}</span>`).join('');
+    showStrip();
+  } catch (e) { if (mine === libAsked) $('library').innerHTML = head + `<p class="note">${esc(e.message)}</p>`; }
+}
+async function refresh() {
+  try {
+    showState(await api('/api/state'));
+    // A new song is playing: the related list goes with it.
+    if (tab === 'related' && at && at.title !== relatedFor) showRelated(true);
+  } catch (e) { $('now').innerHTML = `<p class="note">${esc(e.message)}</p>`; $('next').innerHTML = ''; }
+}
+let searchTimer, asked = 0;
+$('q').addEventListener('input', () => {
+  clearTimeout(searchTimer);
+  searchTimer = setTimeout(search, 300);
+});
+async function search() {
+  const words = $('q').value.trim(), mine = ++asked;
+  $('main').style.display = words ? 'none' : '';
+  $('bar').classList.toggle('busy', !!words);
+  showStrip();
+  if (!words) { $('found').innerHTML = ''; showTab(tab); return; }
+  try {
+    const r = await api('/api/search?q=' + encodeURIComponent(words));
+    if (mine !== asked) return;
+    $('found').innerHTML = r.tracks.length
+      ? '<ul>' + r.tracks.map(songRow).join('') + '</ul>'
+      : '<p class="note">No songs found.</p>';
+  } catch (e) { if (mine === asked) $('found').innerHTML = `<p class="note">${esc(e.message)}</p>`; }
+}
+document.addEventListener('click', async e => {
+  const row = e.target.closest('li.open');
+  if (row && !e.target.closest('button')) {
+    trail.push({ ask: row.dataset.open, title: row.dataset.title, sub: row.dataset.sub, from: window.scrollY });
+    showLibrary(); window.scrollTo(0, 0); return;
+  }
+  const b = e.target.closest('button'); if (!b) return;
+  if (b.dataset.tab) { showTab(b.dataset.tab); window.scrollTo(0, 0); return; }
+  if (b.dataset.kind) { kind = b.dataset.kind; trail = []; showLibrary(); return; }
+  if (b.dataset.up) { const from = trail.pop().from; await showLibrary(); window.scrollTo(0, from || 0); return; }
+  if (b.id === 'back') { $('q').value = ''; $('q').blur(); clearTimeout(searchTimer); search(); window.scrollTo(0, 0); return; }
+  try {
+    if (b.dataset.add) {
+      b.disabled = true;
+      await api('/api/add?key=' + encodeURIComponent(b.dataset.add), 'POST');
+      b.className = 'done'; b.textContent = 'Queued'; toast('Added to the queue');
+    } else if (b.dataset.vote) {
+      b.disabled = true;
+      await api('/api/vote?id=' + encodeURIComponent(b.dataset.vote) + '&way=' + b.dataset.way, 'POST');
+    }
+    refresh();
+  } catch (err) { b.disabled = false; toast(err.message); }
+});
+refresh();
+setInterval(tick, 500);
+setInterval(() => { if (!document.hidden && !$('q').value.trim() && tab !== 'library') refresh(); }, 4000);
+document.addEventListener('visibilitychange', () => { if (!document.hidden) refresh(); });
+</script>
+</body>
+</html>

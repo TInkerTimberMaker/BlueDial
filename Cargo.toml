@@ -1,0 +1,29 @@
+[package]
+name = "faceplate"
+version = "0.1.0"
+edition = "2021"
+description = "Touch-first native front end for a headless Plexamp player"
+license = "GPL-3.0-only"
+repository = "https://github.com/TinkerTimberMaker/Faceplate"
+
+[dependencies]
+slint = "1.19"
+ureq = "3"
+roxmltree = "0.21"
+serde_json = "1"
+qrcode = { version = "0.14", default-features = false }
+image = { version = "0.25", default-features = false, features = ["jpeg", "png", "webp"] }
+
+# On the Pi the app draws straight to the display (KMS/DRM) and reads touch
+# through libinput, with no X11 or Wayland. Select it at run time with
+# SLINT_BACKEND=linuxkms-femtovg.
+[target.'cfg(target_os = "linux")'.dependencies]
+slint = { version = "1.19", features = ["backend-linuxkms-noseat", "renderer-femtovg"] }
+
+[build-dependencies]
+slint-build = "1.19"
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+strip = true
