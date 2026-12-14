@@ -1,4 +1,4 @@
-# Faceplate's picture, filling the screen, while the system starts and stops.
+# Blue Dial's picture, filling the screen, while the system starts and stops.
 # A line of text can be shown under the name: the installer uses it to say
 # what it is doing (plymouth display-message --text="...").
 

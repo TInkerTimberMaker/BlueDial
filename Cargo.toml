@@ -4,7 +4,7 @@ version = "0.1.0"
 edition = "2021"
 description = "Touch-first native front end for a headless Plexamp player"
 license = "GPL-3.0-only"
-repository = "https://github.com/TinkerTimberMaker/Faceplate"
+repository = "https://github.com/TinkerTimberMaker/BlueDial"
 
 [dependencies]
 slint = "1.19"

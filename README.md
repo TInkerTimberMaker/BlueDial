@@ -1,12 +1,12 @@
-# Faceplate
+# Blue Dial
 
 A touch-screen front for [Plexamp](https://www.plex.tv/plexamp/) on a Raspberry Pi. It turns a Pi and a small HDMI touchscreen into a music player that looks and behaves like a piece of hi-fi: big controls, real meters, a radio dial for your own library, and no keyboard or mouse.
 
-Headless Plexamp does the playing. Faceplate is the face: a native app (Rust and [Slint](https://slint.dev)) that draws straight to the screen and talks to Plexamp and your Plex server over the local network.
+Headless Plexamp does the playing. Blue Dial is the face: a native app (Rust and [Slint](https://slint.dev)) that draws straight to the screen and talks to Plexamp and your Plex server over the local network.
 
 ![Now Playing](docs/screenshots/now-playing.jpg)
 
-Faceplate is an independent project. It is not made by, endorsed by or affiliated with Plex.
+Blue Dial is an independent project. It is not made by, endorsed by or affiliated with Plex.
 
 ## What it does
 
@@ -23,7 +23,7 @@ Also:
 - **Radio from any song**: start a station of similar music, and save it to Home.
 - **Jukebox**: guests scan a code on the screen, then add songs and vote from their phones. It works only on your own network, and guests cannot skip, remove or change anything else.
 - **Bluetooth speakers**: pair and switch from the screen; the last speaker reconnects after a restart. A speaker's own buttons work too.
-- **Themes and a screensaver**, including a photographed brushed-metal faceplate.
+- **A screensaver**, and one look throughout: studio equipment in brushed metal, glass and seated keys.
 - **Sign in on the screen** with a four-character code. No terminal, no keyboard.
 
 ## What you need
@@ -41,18 +41,18 @@ This guide assumes the Pi is already set up: running, on your network, and reach
 
 Get the screen showing a picture and responding to touch before you start. That part depends on your particular screen, so follow its instructions. Most small HDMI touchscreens report their own size and send touch over a separate USB cable, and work as soon as they are plugged in.
 
-Faceplate was developed on [this 1024 x 600 HDMI touchscreen](https://www.amazon.com/dp/B0CJNKFVPY), with touch over USB. On a fresh Raspberry Pi OS it needed no setting up at all.
+Blue Dial was developed on [this 1024 x 600 HDMI touchscreen](https://www.amazon.com/dp/B0CJNKFVPY), with touch over USB. On a fresh Raspberry Pi OS it needed no setting up at all.
 
 ## Install
 
 ### The quick way
 
-The installer sets up everything on a fresh Raspberry Pi OS: the packages, Node.js, Plexamp, Rust, Faceplate and the services that start them at boot. It asks before it turns the desktop off, and it replaces the picture the Pi shows while starting with Faceplate's own.
+The installer sets up everything on a fresh Raspberry Pi OS: the packages, Node.js, Plexamp, Rust, Blue Dial and the services that start them at boot. It asks before it turns the desktop off, and it replaces the picture the Pi shows while starting with Blue Dial's own.
 
 Read [install.sh](install.sh) first. It is short, and you should not run a script from the internet that you have not looked at. Then, on the Pi:
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/TinkerTimberMaker/Faceplate/main/install.sh | bash
+curl -fsSL https://raw.githubusercontent.com/TinkerTimberMaker/BlueDial/main/install.sh | bash
 ```
 
 Run it as your ordinary user, not with `sudo`. The first build takes around ten minutes on a Pi 5. When it finishes, go to [First start](#first-start).
@@ -61,7 +61,7 @@ Run it as your ordinary user, not with `sudo`. The first build takes around ten 
 
 These are the same steps the installer takes.
 
-**1. Packages.** Build tools, the libraries Faceplate draws and listens with, the sound server and Bluetooth:
+**1. Packages.** Build tools, the libraries Blue Dial draws and listens with, the sound server and Bluetooth:
 
 ```bash
 sudo apt update
@@ -123,16 +123,16 @@ WantedBy=multi-user.target
 
 The `XDG_RUNTIME_DIR` line matters: it is how Plexamp finds the sound server, which the meters and Bluetooth speakers depend on.
 
-You do not need to sign Plexamp in from the terminal. Faceplate does that on the screen.
+You do not need to sign Plexamp in from the terminal. Blue Dial does that on the screen.
 
-**4. Build Faceplate.** Install Rust, fetch the source and build:
+**4. Build Blue Dial.** Install Rust, fetch the source and build:
 
 ```bash
 curl --proto '=https' --tlsv1.2 -fsSL https://sh.rustup.rs | sh -s -- -y --profile minimal
 ```
 
 ```bash
-git clone https://github.com/TinkerTimberMaker/Faceplate.git ~/faceplate
+git clone https://github.com/TinkerTimberMaker/BlueDial.git ~/faceplate
 ```
 
 ```bash
@@ -143,11 +143,11 @@ cd ~/faceplate && CARGO_PROFILE_RELEASE_LTO=off ~/.cargo/bin/cargo build --relea
 sudo install -m 755 ~/faceplate/target/release/faceplate /usr/local/bin/faceplate
 ```
 
-**5. The Faceplate service.** Create `/etc/systemd/system/faceplate.service`, again with your own user name. (The installer's version has a few more lines, which hand the screen over from the start-up picture without a flash of console; see [install.sh](install.sh) if you want them.)
+**5. The Blue Dial service.** Create `/etc/systemd/system/faceplate.service`, again with your own user name. (The installer's version has a few more lines, which hand the screen over from the start-up picture without a flash of console; see [install.sh](install.sh) if you want them.)
 
 ```ini
 [Unit]
-Description=Faceplate touch screen for Plexamp
+Description=Blue Dial touch screen for Plexamp
 After=plexamp.service systemd-user-sessions.service
 Wants=plexamp.service
 
@@ -168,7 +168,7 @@ WantedBy=multi-user.target
 pi ALL=(root) NOPASSWD: /usr/bin/systemctl restart plexamp, /usr/bin/systemctl stop plexamp, /usr/bin/systemctl start plexamp, /usr/bin/systemctl restart faceplate, /usr/bin/systemctl reboot, /usr/bin/systemctl enable --now bluetooth, /usr/bin/systemctl disable --now bluetooth
 ```
 
-**7. No desktop.** Faceplate draws straight to the screen and cannot share it with a desktop. Set the Pi to start without one, then turn everything on and restart:
+**7. No desktop.** Blue Dial draws straight to the screen and cannot share it with a desktop. Set the Pi to start without one, then turn everything on and restart:
 
 ```bash
 sudo systemctl set-default multi-user.target
@@ -192,13 +192,13 @@ A player that is not signed in shows a four-character code.
 2. Sign in to Plex and enter the four characters.
 3. Within a few seconds the player signs in and restarts itself. That is all.
 
-The player is called **Faceplate** to begin with. To give it a different name (the one other Plex apps see), tap **Rename** before you enter the code.
+The player is called **Blue Dial** to begin with. To give it a different name (the one other Plex apps see), tap **Rename** before you enter the code.
 
 A new player starts at 45% volume, with the equalizer on and set to **Signature**.
 
 Then set the sound:
 
-- Open **Settings > Plexamp settings** and choose the audio output. Choose **Default** if you want the meters and Bluetooth speakers to work: that sends the sound through the Pi's sound server, where Faceplate can see it. A device chosen directly bypasses both.
+- Open **Settings > Plexamp settings** and choose the audio output. Choose **Default** if you want the meters and Bluetooth speakers to work: that sends the sound through the Pi's sound server, where Blue Dial can see it. A device chosen directly bypasses both.
 - If you use a Bluetooth speaker, pair it under **Settings > Bluetooth**.
 
 ## Finding your way around
@@ -239,11 +239,11 @@ To put the system's own start-up picture back (on Raspberry Pi OS it is called `
 sudo plymouth-set-default-theme -R pix
 ```
 
-Faceplate's own settings are in `~/.config/faceplate`. Plexamp is untouched; remove its service and `~/plexamp` the same way if you want it gone. To bring the desktop back: `sudo systemctl set-default graphical.target`.
+Blue Dial's own settings are in `~/.config/faceplate`. Plexamp is untouched; remove its service and `~/plexamp` the same way if you want it gone. To bring the desktop back: `sudo systemctl set-default graphical.target`.
 
 ## Troubleshooting
 
-**The screen stays dark or shows a console.** If it showed nothing before you installed Faceplate either, see [Setting up the screen](#setting-up-the-screen). Otherwise check the desktop is off (`systemctl get-default` should say `multi-user.target`) and read Faceplate's log:
+**The screen stays dark or shows a console.** If it showed nothing before you installed Blue Dial either, see [Setting up the screen](#setting-up-the-screen). Otherwise check the desktop is off (`systemctl get-default` should say `multi-user.target`) and read Blue Dial's log:
 
 ```bash
 journalctl -u faceplate -n 50
@@ -267,7 +267,7 @@ Anything other than `throttled=0x0` means the supply is not keeping up.
 
 ## Developing
 
-Faceplate builds and runs on a desktop for development, pointed at a player on the network:
+Blue Dial builds and runs on a desktop for development, pointed at a player on the network:
 
 ```bash
 PLEXAMP_URL=http://raspberrypi.local:32500 PLEXAMP_SETTINGS_SSH=pi@raspberrypi.local cargo run
@@ -283,6 +283,6 @@ cargo test --release
 
 ## License
 
-Faceplate is free software, released under the GNU General Public License, version 3. The full text is in [LICENSE](LICENSE).
+Blue Dial is free software, released under the GNU General Public License, version 3. The full text is in [LICENSE](LICENSE).
 
 The interface artwork, textures and static were generated for this project. The fonts are Fraunces and Atkinson Hyperlegible, each under the SIL Open Font License; their licences are in [ui/fonts](ui/fonts). Plex and Plexamp are trademarks of Plex, Inc.

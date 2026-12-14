@@ -123,10 +123,37 @@ pub struct LibraryStats {
     pub plays_today: usize,
     /// Plays in the last week.
     pub recent_plays: usize,
-    /// (name, plays), most played first.
-    pub top_tracks: Vec<(String, i64)>,
-    pub top_artists: Vec<(String, i64)>,
-    pub top_albums: Vec<(String, i64)>,
+    /// Most played first.
+    pub top_tracks: Vec<Played>,
+    pub top_artists: Vec<Played>,
+    pub top_albums: Vec<Played>,
+}
+
+/// One entry in a list of what is played most: a track, an artist or an album.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Played {
+    pub title: String,
+    /// A track's or an album's artist. Empty for an artist.
+    pub artist: String,
+    /// A track's album. Empty for anything else.
+    pub album: String,
+    pub rating_key: String,
+    /// A track's length, or 0 where the server gives none.
+    pub duration_ms: i64,
+    /// When it was last played (seconds since 1970), or 0 where the server does not say.
+    pub last_played: i64,
+    pub plays: i64,
+}
+
+impl Played {
+    /// The entry on one line: a track or an album with its artist, an artist alone.
+    pub fn label(&self) -> String {
+        if self.artist.is_empty() {
+            self.title.clone()
+        } else {
+            format!("{} \u{2013} {}", self.title, self.artist)
+        }
+    }
 }
 
 /// A play queue as the server holds it.
@@ -274,7 +301,7 @@ impl Client {
             .agent
             .get(&url)
             .header("X-Plex-Client-Identifier", CLIENT_ID)
-            .header("X-Plex-Device-Name", "Faceplate")
+            .header("X-Plex-Device-Name", "Blue Dial")
             .call()?;
         Ok(response.body_mut().read_to_string()?)
     }
@@ -351,9 +378,12 @@ impl Client {
     pub fn play_radio(&mut self, track: &str, artist_key: &str, offset_ms: i64) -> Result<(), Error> {
         // The server's own track radio. It needs the server's sonic analysis, and comes back empty without it.
         let station = format!("/library/metadata/{track}/station/{}?type=10", random_id());
-        if let Ok((queue_id, first)) = self.create_queue(&station, None, false) {
-            let offset = if first == track { offset_ms } else { 0 };
-            return self.start_queue(&queue_id, &first, offset);
+        match self.create_queue(&station, None, false) {
+            Ok((queue_id, first)) => {
+                let offset = if first == track { offset_ms } else { 0 };
+                return self.start_queue(&queue_id, &first, offset);
+            }
+            Err(error) => eprintln!("station: the server made none ({error}); making one from related songs"),
         }
         // Otherwise: the song itself, then the best of its artist and of similar artists.
         let related = self.related(artist_key, track)?;
@@ -361,6 +391,8 @@ impl Client {
             return Err("nothing in the library is related to this song".into());
         }
         let (queue_id, first) = self.create_queue(&format!("/library/metadata/{track}"), None, false)?;
+        // To the server this is an ordinary queue; that it is a station is only known here.
+        *MADE_STATION.lock().unwrap() = Some(queue_id.clone());
         let server = self.server()?;
         for song in &related {
             let uri = format!("server://{}/{}/library/metadata/{}", server.id, LIBRARY_PROVIDER, song.rating_key);
@@ -758,26 +790,10 @@ impl Client {
         Ok(body["MediaContainer"]["Metadata"][0].clone())
     }
 
-    /// The most played tracks (type 10), artists (8) or albums (9): (name, plays), most first.
-    fn most_played(&mut self, library: &str, kind: u8) -> Result<Vec<(String, i64)>, Error> {
+    /// The most played tracks (type 10), artists (8) or albums (9), most first.
+    fn most_played(&mut self, library: &str, kind: u8) -> Result<Vec<Played>, Error> {
         let body = self.server_request("GET", &format!("{library}/all?type={kind}&sort=viewCount:desc&X-Plex-Container-Start=0&X-Plex-Container-Size=40"))?;
-        let mut found: Vec<(String, i64)> = Vec::new();
-        for item in list(&body["MediaContainer"]["Metadata"]) {
-            let title = text(&item["title"]).unwrap_or_default();
-            // A track is named with its artist, an album with its artist; an artist stands alone.
-            let by = text(&item[if kind == 10 { "grandparentTitle" } else { "parentTitle" }]).filter(|_| kind != 8);
-            let name = match by {
-                Some(by) => format!("{title} \u{2013} {by}"),
-                None => title,
-            };
-            let plays = item["viewCount"].as_i64().unwrap_or(0);
-            // The same song on two albums is listed once.
-            if plays > 0 && !found.iter().any(|(known, _)| *known == name) {
-                found.push((name, plays));
-            }
-        }
-        found.truncate(25);
-        Ok(found)
+        Ok(parse_most_played(&body, kind))
     }
 
     /// The size of the library and what has been played most. `today` and `week`
@@ -899,27 +915,32 @@ impl Client {
         Ok(found)
     }
 
-    /// Tracks that go with an artist's: the artist's own best known and those of
-    /// similar artists that are in the library, taken in turn. `skip` (the playing track) is left out.
+    /// Tracks that go with an artist's, for the Related list, the endless queue and the
+    /// jukebox. The pool is meant to be wide and to differ from one asking to the next:
+    /// a random handful from the artist's better known songs, the same from a dozen
+    /// similar artists in the library (a different dozen each time when there are more),
+    /// taken in turn, and every fifth song one by anybody of the same genre and decade.
+    /// `skip` (the playing track) is left out.
     pub fn related(&mut self, artist_key: &str, skip: &str) -> Result<Vec<Track>, Error> {
         let library = self.server()?.library;
-        let best = |artist: &str, size: usize| {
+        let mut dice = Dice::new();
+        let best = |artist: &str| {
             format!(
                 "{library}/all?artist.id={artist}&type=10&sort=ratingCount:desc&group=title\
-                 &X-Plex-Container-Start=0&X-Plex-Container-Size={size}"
+                 &X-Plex-Container-Start=0&X-Plex-Container-Size={RELATED_DEPTH}"
             )
         };
         // One group of tracks per artist, the playing artist's first.
-        let mut groups = vec![parse_tracks(&self.server_request("GET", &best(artist_key, 8))?)];
+        let mut own = parse_tracks(&self.server_request("GET", &best(artist_key))?);
+        dice.keep(&mut own, RELATED_OWN);
+        let mut groups = vec![own];
         let artist = self.server_request("GET", &format!("/library/metadata/{artist_key}"))?;
-        let similar: Vec<String> = list(&artist["MediaContainer"]["Metadata"][0]["Similar"])
-            .iter()
-            .filter_map(|similar| similar["tag"].as_str().map(str::to_string))
-            .take(16)
-            .collect();
+        let artist = &artist["MediaContainer"]["Metadata"][0];
+        let mut similar: Vec<String> = list(&artist["Similar"]).iter().filter_map(|similar| similar["tag"].as_str().map(str::to_string)).collect();
+        dice.shuffle(&mut similar);
         let mut matched = 0;
-        for name in similar {
-            if matched == 6 {
+        for name in similar.into_iter().take(RELATED_LOOKUPS) {
+            if matched == RELATED_ARTISTS {
                 break;
             }
             // The server matches part of a name; only the artist of exactly this name will do.
@@ -930,26 +951,47 @@ impl Client {
                 .and_then(|entry| text(&entry["ratingKey"]));
             let Some(id) = same else { continue };
             matched += 1;
-            if let Ok(body) = self.server_request("GET", &best(&id, 4)) {
-                groups.push(parse_tracks(&body));
+            if let Ok(body) = self.server_request("GET", &best(&id)) {
+                let mut theirs = parse_tracks(&body);
+                dice.keep(&mut theirs, RELATED_EACH);
+                groups.push(theirs);
             }
         }
         // Deal them out in turn, so no artist fills a stretch of the list.
-        let mut tracks = Vec::new();
-        let mut groups: Vec<_> = groups.into_iter().map(|group| group.into_iter()).collect();
-        loop {
-            let before = tracks.len();
-            tracks.extend(groups.iter_mut().filter_map(|group| group.next()));
-            if tracks.len() == before {
-                break;
-            }
-        }
+        let dealt = deal(groups);
+        // Songs by anybody, of the artist's kind of music and the song's years. Done as
+        // well as it can be: without a genre the server knows, there are none.
+        let genres: Vec<String> = list(&artist["Genre"]).iter().filter_map(|genre| genre["tag"].as_str().map(str::to_lowercase)).collect();
+        let wild = self.wildcards(&genres, skip, dealt.len() / (RELATED_WILD_EVERY - 1) + 1).unwrap_or_default();
+        let mut tracks = salted(dealt, wild, RELATED_WILD_EVERY);
         // A song often appears on several albums; one of each is enough.
         let mut seen = std::collections::HashSet::new();
         // (Typeset and plain quotation marks count as the same.)
         let plain = |name: &str| name.to_lowercase().replace(['“', '”'], "\"").replace(['‘', '’'], "'");
         tracks.retain(|track| track.rating_key != skip && seen.insert((plain(&track.title), plain(&track.artist))));
         Ok(tracks)
+    }
+
+    /// Random songs from albums of one of `genres` (names in lower case), of the decade
+    /// of the album `track` is on when that is known.
+    fn wildcards(&mut self, genres: &[String], track: &str, size: usize) -> Result<Vec<Track>, Error> {
+        let known = self.tag_ids("genre")?;
+        let ids: Vec<&str> = genres.iter().filter_map(|genre| known.get(genre).map(String::as_str)).take(3).collect();
+        if ids.is_empty() {
+            return Ok(Vec::new());
+        }
+        let mut filter = format!("album.genre={}", ids.join(","));
+        let year = match track.is_empty() {
+            true => None,
+            false => self.server_request("GET", &format!("/library/metadata/{track}")).ok().and_then(|body| {
+                let song = &body["MediaContainer"]["Metadata"][0];
+                song["parentYear"].as_i64().or(song["year"].as_i64())
+            }),
+        };
+        if let Some(year) = year.filter(|year| (1900..2100).contains(year)) {
+            filter.push_str(&format!("&album.decade={}", year / 10 * 10));
+        }
+        self.random_tracks(&filter, size)
     }
 
     /// What a folder on disk holds: its sub-folders as (name, server path), and its tracks.
@@ -1045,6 +1087,31 @@ fn parse_lyrics(body: &Value) -> Vec<LyricLine> {
                 .join(" "),
         })
         .collect()
+}
+
+/// What a listing sorted by play count holds, for tracks (type 10), artists (8) or
+/// albums (9): at most 25 entries, each with whatever the listing says about it.
+fn parse_most_played(body: &Value, kind: u8) -> Vec<Played> {
+    let mut found: Vec<Played> = Vec::new();
+    for item in list(&body["MediaContainer"]["Metadata"]) {
+        // A track is named with its artist, an album with its artist; an artist stands alone.
+        let artist = if kind == 8 { None } else { text(&item[if kind == 10 { "grandparentTitle" } else { "parentTitle" }]) };
+        let entry = Played {
+            title: text(&item["title"]).unwrap_or_default(),
+            artist: artist.unwrap_or_default(),
+            album: if kind == 10 { text(&item["parentTitle"]).unwrap_or_default() } else { String::new() },
+            rating_key: text(&item["ratingKey"]).unwrap_or_default(),
+            duration_ms: if kind == 10 { item["duration"].as_i64().unwrap_or(0) } else { 0 },
+            last_played: item["lastViewedAt"].as_i64().unwrap_or(0),
+            plays: item["viewCount"].as_i64().unwrap_or(0),
+        };
+        // The same song on two albums is listed once.
+        if entry.plays > 0 && !found.iter().any(|known| known.label() == entry.label()) {
+            found.push(entry);
+        }
+    }
+    found.truncate(25);
+    found
 }
 
 fn parse_tracks(body: &Value) -> Vec<Track> {
@@ -1198,6 +1265,80 @@ fn with(path: &str, query: &str) -> String {
     format!("{path}{}{query}", if path.contains('?') { '&' } else { '?' })
 }
 
+/// The queue last made here as a station from related songs, when the server had none to give.
+static MADE_STATION: std::sync::Mutex<Option<String>> = std::sync::Mutex::new(None);
+
+/// Whether this queue is a station that was made here.
+pub fn made_station(queue_id: &str) -> bool {
+    !queue_id.is_empty() && MADE_STATION.lock().unwrap().as_deref() == Some(queue_id)
+}
+
+/// How the Related pool is made: how far down an artist's songs (by how well known) are
+/// in the running, how many of them are taken for the artist and for each similar artist,
+/// how many similar artists, how many names are looked up to find them, and how often a
+/// song by anybody of the same kind and years comes (every fifth).
+const RELATED_DEPTH: usize = 25;
+const RELATED_OWN: usize = 6;
+const RELATED_EACH: usize = 3;
+const RELATED_ARTISTS: usize = 12;
+const RELATED_LOOKUPS: usize = 30;
+const RELATED_WILD_EVERY: usize = 5;
+
+/// Chance, for the Related pool: different each time it is asked.
+struct Dice(u64);
+
+impl Dice {
+    fn new() -> Self {
+        let nanos = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_nanos() as u64).unwrap_or(0);
+        Dice(nanos | 1)
+    }
+
+    fn below(&mut self, limit: usize) -> usize {
+        self.0 ^= self.0 << 13;
+        self.0 ^= self.0 >> 7;
+        self.0 ^= self.0 << 17;
+        ((self.0 >> 11) % limit.max(1) as u64) as usize
+    }
+
+    fn shuffle<T>(&mut self, items: &mut [T]) {
+        for place in (1..items.len()).rev() {
+            items.swap(place, self.below(place + 1));
+        }
+    }
+
+    /// Keep `count` of them, picked by chance, in a chance order.
+    fn keep<T>(&mut self, items: &mut Vec<T>, count: usize) {
+        self.shuffle(items);
+        items.truncate(count);
+    }
+}
+
+/// One from each group in turn until all are dealt.
+fn deal(groups: Vec<Vec<Track>>) -> Vec<Track> {
+    let mut tracks = Vec::new();
+    let mut groups: Vec<_> = groups.into_iter().map(|group| group.into_iter()).collect();
+    loop {
+        let before = tracks.len();
+        tracks.extend(groups.iter_mut().filter_map(|group| group.next()));
+        if tracks.len() == before {
+            return tracks;
+        }
+    }
+}
+
+/// `tracks` with one of `wild` as every `every`th song, for as long as there are any.
+fn salted(tracks: Vec<Track>, wild: Vec<Track>, every: usize) -> Vec<Track> {
+    let mut wild = wild.into_iter();
+    let mut mixed = Vec::new();
+    for track in tracks {
+        if mixed.len() % every == every - 1 {
+            mixed.extend(wild.next());
+        }
+        mixed.push(track);
+    }
+    mixed
+}
+
 /// A fresh identifier in the usual 8-4-4-4-12 shape, which the server wants for each new station.
 fn random_id() -> String {
     use std::sync::atomic::{AtomicU64, Ordering};
@@ -1229,6 +1370,40 @@ pub fn encode(value: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_related_pool_is_dealt_in_turn_with_a_stranger_every_fifth() {
+        let song = |key: &str| Track { rating_key: key.into(), ..Track::default() };
+        let keys = |tracks: Vec<Track>| tracks.into_iter().map(|track| track.rating_key).collect::<Vec<_>>().join(" ");
+        let dealt = deal(vec![vec![song("a1"), song("a2"), song("a3")], vec![song("b1")], vec![song("c1"), song("c2")]]);
+        assert_eq!(keys(dealt.clone()), "a1 b1 c1 a2 c2 a3");
+        assert_eq!(keys(salted(dealt.clone(), vec![song("w1"), song("w2"), song("w3")], 5)), "a1 b1 c1 a2 w1 c2 a3");
+        // No strangers to be had: the pool as it was.
+        assert_eq!(keys(salted(dealt, Vec::new(), 5)), "a1 b1 c1 a2 c2 a3");
+    }
+
+    #[test]
+    fn chance_keeps_some_of_each_and_loses_none_in_a_shuffle() {
+        let mut dice = Dice(0x1234_5678_9ABC_DEF1);
+        let mut all: Vec<usize> = (0..25).collect();
+        dice.shuffle(&mut all);
+        assert_ne!(all, (0..25).collect::<Vec<_>>());
+        let mut sorted = all.clone();
+        sorted.sort();
+        assert_eq!(sorted, (0..25).collect::<Vec<_>>());
+        // Over many goes every place in the 25 gets taken, not only the first few.
+        let mut taken = [false; 25];
+        for _ in 0..200 {
+            let mut some: Vec<usize> = (0..25).collect();
+            dice.keep(&mut some, 3);
+            assert_eq!(some.len(), 3);
+            some.iter().for_each(|place| taken[*place] = true);
+        }
+        assert!(taken.iter().all(|taken| *taken));
+        let mut few = vec![1, 2];
+        dice.keep(&mut few, 6);
+        assert_eq!(few.len(), 2);
+    }
 
     const PLAYING: &str = r#"<MediaContainer commandID="3"><Timeline state="playing" duration="259738" time="3409" playQueueID="9" type="music" volume="15" shuffle="0" repeat="0" machineIdentifier="abc123" protocol="https" address="192-168-1-42.example.plex.direct" port="32400"><Track title="Vesuvius" grandparentTitle="David Lanz" parentTitle="Skyline Firedance" thumb="/library/metadata/38331/thumb/1796166418"><Media/></Track></Timeline><Timeline type="video" state="stopped"/></MediaContainer>"#;
     const STOPPED: &str = r#"<MediaContainer commandID="1"><Timeline state="stopped" time="-1000" type="music" itemType="music" volume="100" shuffle="1" repeat="0"/><Timeline type="video" state="stopped"/></MediaContainer>"#;
@@ -1276,6 +1451,36 @@ mod tests {
         assert_eq!((queue[1].artist.as_str(), queue[1].rating_key.as_str()), ("Guest", "6"));
         assert_eq!((queue[0].rating, queue[0].album_key.as_str(), queue[0].artist_key.as_str(), queue[0].index), (8, "3", "2", 4));
         assert_eq!((queue[1].rating, parse_tracks(&body).len()), (0, 3));
+    }
+
+    #[test]
+    fn keeps_the_parts_of_what_is_played_most() {
+        let body = serde_json::json!({ "MediaContainer": { "Metadata": [
+            { "ratingKey": "11", "title": "Song", "grandparentTitle": "Band", "parentTitle": "First Album", "duration": 254000, "viewCount": 47, "lastViewedAt": 1700000000 },
+            // The same song on another album is listed once, under the first.
+            { "ratingKey": "12", "title": "Song", "grandparentTitle": "Band", "parentTitle": "Best Of", "duration": 254000, "viewCount": 40 },
+            { "ratingKey": 13, "title": "Other", "grandparentTitle": "Band", "viewCount": 3 },
+            { "ratingKey": "14", "title": "Unplayed", "grandparentTitle": "Band", "viewCount": 0 },
+            { "ratingKey": "15", "title": "Never", "grandparentTitle": "Band" }
+        ] } });
+        let tracks = parse_most_played(&body, 10);
+        assert_eq!(tracks.len(), 2);
+        assert_eq!(tracks[0], Played { title: "Song".into(), artist: "Band".into(), album: "First Album".into(), rating_key: "11".into(), duration_ms: 254000, last_played: 1700000000, plays: 47 });
+        assert_eq!((tracks[1].rating_key.as_str(), tracks[1].album.as_str(), tracks[1].duration_ms, tracks[1].last_played), ("13", "", 0, 0));
+        // The one line the other themes show is what it always was.
+        assert_eq!((tracks[0].label(), tracks[1].label()), ("Song \u{2013} Band".to_string(), "Other \u{2013} Band".to_string()));
+
+        let body = serde_json::json!({ "MediaContainer": { "Metadata": [
+            { "ratingKey": "21", "title": "Band", "parentTitle": "ignored", "viewCount": 391, "lastViewedAt": 5 },
+            { "ratingKey": "22", "title": "Record", "parentTitle": "Band", "viewCount": 113, "duration": 99 }
+        ] } });
+        let artists = parse_most_played(&body, 8);
+        assert_eq!((artists[0].label(), artists[0].artist.as_str(), artists[0].rating_key.as_str(), artists[0].last_played), ("Band".to_string(), "", "21", 5));
+        let albums = parse_most_played(&body, 9);
+        assert_eq!((albums[1].label(), albums[1].artist.as_str(), albums[1].album.as_str(), albums[1].duration_ms), ("Record \u{2013} Band".to_string(), "Band", "", 0));
+
+        let many: Vec<Value> = (0..40).map(|n| serde_json::json!({ "ratingKey": n, "title": format!("Track {n}"), "viewCount": 100 - n })).collect();
+        assert_eq!(parse_most_played(&serde_json::json!({ "MediaContainer": { "Metadata": many } }), 10).len(), 25);
     }
 
     #[test]

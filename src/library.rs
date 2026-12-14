@@ -109,14 +109,20 @@ pub fn worker(config: Config, inbox: Receiver<Request>, ui: Weak<AppWindow>) {
                 });
                 match top.and_then(|top| show_folders(&mut client, &ui, &top, 0).map(|_| top)) {
                     Ok(top) => trail.push(top),
-                    Err(error) => drop(failed(&ui, &id, error)),
+                    Err(error) => {
+                        tags_failed(&ui, &error);
+                        drop(failed(&ui, &id, error))
+                    }
                 }
             }
             Request::Category(id) => {
                 generation += 1;
                 listing = match open_category(&mut client, &ui, &id, generation) {
                     Ok(listing) => listing,
-                    Err(error) => failed(&ui, &id, error),
+                    Err(error) => {
+                        tags_failed(&ui, &error);
+                        failed(&ui, &id, error)
+                    }
                 };
             }
             Request::Tag { target, scroll } if target.starts_with("folder") => {
@@ -152,6 +158,25 @@ pub fn worker(config: Config, inbox: Receiver<Request>, ui: Weak<AppWindow>) {
             Request::Window { first, count } => fill(&mut client, &ui, &mut listing, first, count, &inbox, &mut waiting),
         }
     }
+}
+
+/// A category's list could not be had: Blue Dial Studio says why, and offers to ask again.
+fn tags_failed(ui: &Weak<AppWindow>, error: &Error) {
+    let reason = reason(&error.to_string());
+    let _ = ui.upgrade_in_event_loop(move |ui| {
+        ui.set_lib_tags_reason(reason.into());
+        ui.set_lib_tags_state(2);
+    });
+}
+
+/// An error as a few lines on the screen can show it: on one line, and not too long.
+fn reason(error: &str) -> String {
+    let line = error.split_whitespace().collect::<Vec<_>>().join(" ");
+    if line.chars().count() <= 200 {
+        return line;
+    }
+    let kept: String = line.chars().take(199).collect();
+    format!("{}…", kept.trim_end())
 }
 
 fn failed(ui: &Weak<AppWindow>, what: &str, error: Error) -> Listing {
@@ -319,6 +344,7 @@ fn open_category(
             })
             .collect();
         ui.set_lib_tags_status(if rows.is_empty() { "Nothing here".into() } else { "".into() });
+        ui.set_lib_tags_state(1);
         ui.set_lib_tags(ModelRc::new(VecModel::from(rows)));
         ui.set_lib_tag_letters(letter_model(index));
         ui.set_lib_folders(false);
@@ -456,6 +482,7 @@ fn show_folder_list(ui: &Weak<AppWindow>, folder: &Folder, depth: usize, folders
             .map(|(title, subtitle, target)| Tile { title: title.into(), subtitle: subtitle.into(), target: target.into(), ..Tile::default() })
             .collect();
         ui.set_lib_tags_status(if rows.is_empty() { "Nothing here".into() } else { "".into() });
+        ui.set_lib_tags_state(1);
         ui.set_lib_tags_title(folder.title.into());
         ui.set_lib_tags(ModelRc::new(VecModel::from(rows)));
         ui.set_lib_tag_letters(letter_model(index));
@@ -674,6 +701,14 @@ fn fill(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_reason_is_one_line_of_no_great_length() {
+        assert_eq!(reason("connection refused\n  (os error 61)"), "connection refused (os error 61)");
+        let long = reason(&"word ".repeat(100));
+        assert_eq!(long.chars().count(), 200);
+        assert!(long.ends_with("word…"));
+    }
 
     #[test]
     fn files_names_under_letters() {

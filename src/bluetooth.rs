@@ -4,7 +4,8 @@
 //! nothing here runs unless the Bluetooth page asks for it.
 
 use std::process::{Command, Stdio};
-use std::sync::mpsc::Receiver;
+use std::cell::RefCell;
+use std::sync::mpsc::{Receiver, RecvTimeoutError};
 use std::time::{Duration, Instant};
 
 /// Seconds spent looking for devices each time the page asks.
@@ -16,6 +17,9 @@ const RETURN_SINK: &str = "bt-return-sink";
 const LAST_SPEAKER: &str = "bt-last";
 /// Seconds between calls to the last speaker at startup; then it is left alone.
 const CALLS: [u64; 5] = [0, 8, 15, 25, 40];
+/// While Bluetooth is on and nothing is being asked for, how often the devices are
+/// looked at again, so that a speaker that leaves or comes back by itself is noticed.
+const IDLE_REFRESH: Duration = Duration::from_secs(12);
 
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Device {
@@ -29,7 +33,7 @@ pub struct Device {
     pub audio: bool,
 }
 
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct State {
     /// False where the tools are missing (a development machine).
     pub available: bool,
@@ -226,6 +230,17 @@ fn note_speaker_in_use(devices: &[Device]) {
     }
 }
 
+/// What to publish after looking again while idle: nothing when all is as it was last
+/// published; otherwise the new devices, with the note on the page left as it is.
+/// It only reports: nothing is scanned for and the sound is not moved.
+pub fn idle_change(shown: &State, on: bool, devices: Vec<Device>) -> Option<State> {
+    let devices = if on { devices } else { Vec::new() };
+    if shown.on == on && shown.devices == devices {
+        return None;
+    }
+    Some(State { on, devices, scanning: false, ..shown.clone() })
+}
+
 /// Send the sound back to where it went before Bluetooth took it.
 fn return_sound() {
     let file = crate::local_setting_file(RETURN_SINK);
@@ -242,6 +257,12 @@ pub fn worker(requests: Receiver<Request>, publish: impl Fn(State)) {
         return demo(requests, publish);
     }
     let available = cfg!(target_os = "linux") && Command::new("bluetoothctl").arg("--version").stdout(Stdio::null()).stderr(Stdio::null()).status().is_ok();
+    // What the page was last told, for the idle look to compare with.
+    let shown = RefCell::new(State::default());
+    let publish = |state: State| {
+        *shown.borrow_mut() = state.clone();
+        publish(state);
+    };
     let report = |note: &str, scanning: bool| {
         let on = available && powered();
         publish(State { available, on, scanning, note: note.to_string(), devices: if on { devices() } else { Vec::new() } });
@@ -287,7 +308,29 @@ pub fn worker(requests: Receiver<Request>, publish: impl Fn(State)) {
             }
         }
     }
-    for request in waiting.into_iter().chain(requests) {
+    loop {
+        // While Bluetooth is on, a quiet spell ends with another look at the devices.
+        // Off, or without the tools, there is nothing to watch: wait for the page.
+        let watching = available && shown.borrow().on;
+        let request = match waiting.take() {
+            Some(request) => request,
+            None if watching => match requests.recv_timeout(IDLE_REFRESH) {
+                Ok(request) => request,
+                Err(RecvTimeoutError::Timeout) => {
+                    let on = powered();
+                    let change = idle_change(&shown.borrow(), on, if on { devices() } else { Vec::new() });
+                    if let Some(state) = change {
+                        publish(state);
+                    }
+                    continue;
+                }
+                Err(RecvTimeoutError::Disconnected) => break,
+            },
+            None => match requests.recv() {
+                Ok(request) => request,
+                Err(_) => break,
+            },
+        };
         if !available {
             publish(State { note: "Bluetooth is only available on the player itself".into(), ..State::default() });
             continue;
@@ -442,6 +485,24 @@ mod tests {
         assert_eq!(failure("Attempting to pair with 11:22:33:AA:BB:CC\nPairing successful\n"), None);
         // A link without a pairing is not a connection that plays.
         assert!(!parse_info("11:22:33:AA:BB:CC", "", "\tName: D\n\tPaired: no\n\tConnected: yes\n").connected);
+    }
+
+    #[test]
+    fn an_idle_look_reports_only_a_change_and_keeps_the_note() {
+        let device = |connected| Device { mac: "11:22:33:AA:BB:CC".into(), name: "Speaker".into(), paired: true, bonded: true, connected, audio: true };
+        let shown = State { available: true, on: true, scanning: false, note: "Speaker wouldn\u{2019}t pair.".into(), devices: vec![device(true)] };
+        // Nothing has changed: nothing is published, so the page is left alone.
+        assert_eq!(idle_change(&shown, true, vec![device(true)]), None);
+        // The speaker went away by itself: the row changes, the note stays.
+        let gone = idle_change(&shown, true, vec![device(false)]).expect("a change");
+        assert!(!gone.devices[0].connected && gone.on && gone.available && !gone.scanning);
+        assert_eq!(gone.note, shown.note);
+        // It came back.
+        assert!(idle_change(&gone, true, vec![device(true)]).expect("a change").devices[0].connected);
+        // Bluetooth was switched off elsewhere: no devices are listed, whatever was read.
+        let off = idle_change(&shown, false, vec![device(true)]).expect("a change");
+        assert!(!off.on && off.devices.is_empty());
+        assert_eq!(idle_change(&off, false, Vec::new()), None);
     }
 
     #[test]

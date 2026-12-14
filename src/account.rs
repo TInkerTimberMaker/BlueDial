@@ -27,7 +27,7 @@ const CODE_START: &str = "claim-";
 /// How often plex.tv is asked whether the code on the screen has been entered.
 const LINK_ASKED_EVERY: Duration = Duration::from_secs(2);
 /// The name Plex shows the listener for what is asking to sign in.
-const PRODUCT: &str = "Faceplate";
+const PRODUCT: &str = "Blue Dial";
 
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct State {
@@ -128,7 +128,7 @@ fn client_id() -> String {
 }
 
 /// What the player is called until it is given a name of its own.
-pub const FIRST_NAME: &str = "Faceplate";
+pub const FIRST_NAME: &str = "Blue Dial";
 
 fn machine_name() -> String {
     FIRST_NAME.to_string()

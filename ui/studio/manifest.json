@@ -1,0 +1,1366 @@
+{
+  "dimensions": {
+    "cabinet.png": [
+      1024,
+      600
+    ],
+    "controls.png": [
+      1024,
+      920
+    ],
+    "amber-left.png": [
+      872,
+      790
+    ],
+    "amber-left-front.png": [
+      872,
+      790
+    ],
+    "amber-right.png": [
+      872,
+      790
+    ],
+    "amber-right-front.png": [
+      872,
+      790
+    ],
+    "scope.png": [
+      880,
+      395
+    ],
+    "waterfall.png": [
+      880,
+      395
+    ],
+    "organ-base.png": [
+      880,
+      395
+    ],
+    "organ-front.png": [
+      880,
+      395
+    ],
+    "ring-00.png": [
+      264,
+      264
+    ],
+    "bloom-0.png": [
+      264,
+      264
+    ],
+    "ring-01.png": [
+      264,
+      264
+    ],
+    "ring-02.png": [
+      264,
+      264
+    ],
+    "ring-03.png": [
+      264,
+      264
+    ],
+    "ring-04.png": [
+      264,
+      264
+    ],
+    "ring-05.png": [
+      344,
+      344
+    ],
+    "bloom-1.png": [
+      344,
+      344
+    ],
+    "ring-06.png": [
+      344,
+      344
+    ],
+    "ring-07.png": [
+      344,
+      344
+    ],
+    "ring-08.png": [
+      344,
+      344
+    ],
+    "ring-09.png": [
+      344,
+      344
+    ],
+    "ring-10.png": [
+      344,
+      344
+    ],
+    "ring-11.png": [
+      264,
+      264
+    ],
+    "bloom-2.png": [
+      264,
+      264
+    ],
+    "ring-12.png": [
+      264,
+      264
+    ],
+    "ring-13.png": [
+      264,
+      264
+    ],
+    "ring-14.png": [
+      264,
+      264
+    ],
+    "ring-15.png": [
+      264,
+      264
+    ],
+    "nixie-back.png": [
+      880,
+      395
+    ],
+    "nixie-front.png": [
+      880,
+      395
+    ],
+    "nixie-cathode.png": [
+      46,
+      266
+    ],
+    "nixie-cell.png": [
+      46,
+      6
+    ],
+    "nixie-tip.png": [
+      58,
+      58
+    ],
+    "nixie-peak.png": [
+      50,
+      39
+    ],
+    "magic-eye-back.png": [
+      880,
+      395
+    ],
+    "magic-eye-front.png": [
+      880,
+      395
+    ],
+    "magic-eye-right.png": [
+      320,
+      320
+    ],
+    "magic-eye-left.png": [
+      320,
+      320
+    ],
+    "reels-back.png": [
+      880,
+      395
+    ],
+    "reels-front.png": [
+      880,
+      395
+    ],
+    "reels-tape-span.png": [
+      128,
+      8
+    ],
+    "reels-tape-tail.png": [
+      708,
+      52
+    ],
+    "reels-reel.png": [
+      292,
+      292
+    ],
+    "reels-pack.png": [
+      256,
+      256
+    ],
+    "reels-digits.png": [
+      220,
+      42
+    ],
+    "reels-pilot.png": [
+      24,
+      24
+    ],
+    "reels-needle.png": [
+      8,
+      66
+    ],
+    "mechanical-back.png": [
+      880,
+      395
+    ],
+    "mechanical-front.png": [
+      880,
+      395
+    ],
+    "mechanical-pointer.png": [
+      56,
+      34
+    ],
+    "persistence-back.png": [
+      880,
+      395
+    ],
+    "persistence-front.png": [
+      880,
+      395
+    ],
+    "liquid-back.png": [
+      880,
+      395
+    ],
+    "liquid-front.png": [
+      880,
+      395
+    ],
+    "vfd-back.png": [
+      880,
+      395
+    ],
+    "vfd-front.png": [
+      880,
+      395
+    ],
+    "vfd-off.png": [
+      14,
+      10
+    ],
+    "vfd-on.png": [
+      35,
+      38
+    ],
+    "vfd-peak.png": [
+      43,
+      43
+    ],
+    "chart-back.png": [
+      880,
+      395
+    ],
+    "chart-front.png": [
+      880,
+      395
+    ],
+    "chart-paper.png": [
+      320,
+      364
+    ],
+    "chart-shading.png": [
+      771,
+      364
+    ],
+    "chart-roller.png": [
+      896,
+      372
+    ],
+    "chart-upper.png": [
+      127,
+      60
+    ],
+    "chart-lower.png": [
+      127,
+      60
+    ],
+    "chart-elbow.png": [
+      26,
+      26
+    ],
+    "chart-pen-blue.png": [
+      64,
+      28
+    ],
+    "chart-pen-red.png": [
+      64,
+      28
+    ]
+  },
+  "controls": {
+    "dial": [
+      0,
+      0,
+      934,
+      108
+    ],
+    "pointer": [
+      934,
+      0,
+      48,
+      130
+    ],
+    "seek": [
+      982,
+      0,
+      42,
+      68
+    ],
+    "glass": [
+      0,
+      130,
+      513,
+      286
+    ],
+    "well": [
+      0,
+      416,
+      513,
+      110
+    ],
+    "readout": [
+      513,
+      130,
+      176,
+      52
+    ],
+    "rating": [
+      689,
+      130,
+      236,
+      62
+    ],
+    "starOff": [
+      926,
+      130,
+      48,
+      62
+    ],
+    "keyUp": [
+      514,
+      192,
+      110,
+      68
+    ],
+    "navUp": [
+      514,
+      260,
+      208,
+      64
+    ],
+    "categoryUp": [
+      514,
+      324,
+      246,
+      112
+    ],
+    "stereoOff": [
+      514,
+      436,
+      136,
+      48
+    ],
+    "starOn": [
+      974,
+      130,
+      48,
+      62
+    ],
+    "keyDown": [
+      624,
+      192,
+      110,
+      68
+    ],
+    "navDown": [
+      722,
+      260,
+      208,
+      64
+    ],
+    "categoryDown": [
+      760,
+      324,
+      246,
+      112
+    ],
+    "stereoOn": [
+      650,
+      436,
+      136,
+      48
+    ],
+    "volumeIndex": [
+      786,
+      436,
+      94,
+      94
+    ],
+    "tuningGrip": [
+      880,
+      436,
+      122,
+      122
+    ],
+    "volumeScale": [
+      0,
+      526,
+      110,
+      110
+    ],
+    "statusLamp": [
+      110,
+      526,
+      52,
+      52
+    ],
+    "categoryLens": [
+      162,
+      526,
+      56,
+      56
+    ],
+    "socket": [
+      218,
+      526,
+      192,
+      64
+    ],
+    "signal0": [
+      410,
+      560,
+      77,
+      38
+    ],
+    "signal1": [
+      487,
+      560,
+      77,
+      38
+    ],
+    "signal2": [
+      564,
+      560,
+      77,
+      38
+    ],
+    "signal3": [
+      641,
+      560,
+      77,
+      38
+    ],
+    "signal4": [
+      718,
+      560,
+      77,
+      38
+    ],
+    "signal5": [
+      795,
+      560,
+      77,
+      38
+    ],
+    "shuffleOff": [
+      0,
+      636,
+      48,
+      48
+    ],
+    "shuffleOn": [
+      48,
+      636,
+      48,
+      48
+    ],
+    "repeatOff": [
+      96,
+      636,
+      48,
+      48
+    ],
+    "repeatAll": [
+      144,
+      636,
+      48,
+      48
+    ],
+    "repeatOne": [
+      192,
+      636,
+      48,
+      48
+    ],
+    "btOff": [
+      240,
+      636,
+      48,
+      48
+    ],
+    "btOn": [
+      288,
+      636,
+      48,
+      48
+    ],
+    "presetEmpty": [
+      336,
+      636,
+      44,
+      48
+    ],
+    "presetStored": [
+      380,
+      636,
+      44,
+      48
+    ],
+    "presetActive": [
+      424,
+      636,
+      44,
+      48
+    ],
+    "rocker": [
+      468,
+      636,
+      136,
+      48
+    ],
+    "rockerCap": [
+      604,
+      636,
+      64,
+      48
+    ],
+    "miniGlass": [
+      0,
+      696,
+      717,
+      77
+    ],
+    "miniWell": [
+      718,
+      696,
+      231,
+      81
+    ],
+    "presetWell": [
+      0,
+      782,
+      621,
+      97
+    ],
+    "presetUp": [
+      624,
+      782,
+      108,
+      82
+    ],
+    "presetDown": [
+      732,
+      782,
+      108,
+      82
+    ]
+  },
+  "icons": {
+    "radio": "M4 5l14-4M2 6h20v15H2zM5 10h14M7 14a2 2 0 1 0 .1 0M13 15h6m-6 3h6",
+    "deep": "M12 2a10 10 0 1 0 .1 0M12 9a3 3 0 1 0 .1 0M5 12a7 7 0 0 1 7-7m0 14a7 7 0 0 0 7-7",
+    "time": "M3 5v6h6 M3 11a9 9 0 1 1 2 7M12 7v6l4 2",
+    "random": "M2 6h3c5 0 8 12 13 12h4l-3-3m3 3-3 3M2 18h3l4-4m6-5 3-3h4l-3-3m3 3-3 3",
+    "artist": "M12 3a4.5 4.5 0 1 0 .1 0M4 21v-2q0-5 8-5t8 5v2Z",
+    "track": "M9 17V6l12-3v12M9 10l12-3M9 17a3.5 3 0 1 0 0 .1M21 15a3.5 3 0 1 0 0 .1",
+    "list": "M2 5h18M2 10h10M2 15h7m6 3V10l6-2v4l-6 2m0 4a3 2.6 0 1 0 0 .1",
+    "stack": "M3 7l9-4 9 4-9 4zM3 12l9 4 9-4M3 17l9 4 9-4",
+    "film": "M2 8h20v13H2zM2 8l-1-4 20-3 1 4zM6 4l3 3m4-4 3 3M10 12v6l5-3z",
+    "people": "M9 4a4 4 0 1 0 .1 0M2 21v-2q0-5 7-5t7 5v2M16 5a3 3 0 0 1 0 6M18 14q4 1 4 6",
+    "grid": "M3 3h7v7H3zM14 3h7v7h-7zM3 14h7v7H3zM14 14h7v7h-7z",
+    "heart": "M12 21 3 12C-2 5 7 0 12 7 17 0 26 5 21 12Z",
+    "tag": "M3 3h9l10 10-9 9L3 12zM8 7a1 1 0 1 0 .1 0",
+    "folder": "M2 5h8l2 3h10v12H2zM2 11h20",
+    "search": "M10 3a7 7 0 1 0 .1 0M15 15l6 6",
+    "next": "M9 5l7 7-7 7",
+    "more": "M12 5h.1M12 12h.1M12 19h.1",
+    "monitor": "M2 4h20v13H2zM12 17v4M8 21h8",
+    "sun": "M12 7a5 5 0 1 0 .1 0M12 1v3m0 16v3M1 12h3m16 0h3M4 4l2 2m12 12 2 2M4 20l2-2M18 6l2-2",
+    "loop": "M12 12C4 0-2 13 4 16Q7 19 12 12C20 0 26 13 20 16Q17 19 12 12Z",
+    "power": "M12 2v10M6 5a9 9 0 1 0 12 0",
+    "bt": "M6 6l12 11-6 5V2l6 5L6 18",
+    "bars": "M2 10v4 M7 6v12 M12 3v18 M17 8v8 M22 10v4",
+    "eq": "M3 5h4m4 0h10M3 12h11m4 0h3M3 19h4m4 0h10 M7 3h4v4H7z M14 10h4v4h-4z M7 17h4v4H7z",
+    "nav-now-playing": "M2 10v4 M7 6v12 M12 3v18 M17 8v8 M22 10v4",
+    "nav-home": "M2 11 12 3l10 8 M5 9v12h5v-7h4v7h5V9",
+    "nav-library": "M3 4h4v16H3z M11 4v16 M15 5l4-1 4 15-4 1z",
+    "nav-tuner": "M3 6h18v13H3z M6 10v2m3-2v1m6-1v1m3-1v2 M12 8v7 M6 16h12",
+    "nav-queue": "M3 5h18 M3 11h10 M3 17h7 M16 13l6 4-6 4z",
+    "nav-settings": "M3 5h4m4 0h10M3 12h11m4 0h3M3 19h4m4 0h10 M7 3h4v4H7z M14 10h4v4h-4z M7 17h4v4H7z",
+    "shuffle": "M2 6h2c6 0 9 12 15 12h3m-3-3 3 3-3 3M2 18h2q3 0 6-4M14 9q2-3 5-3h3m-3-3 3 3-3 3",
+    "repeat": "M3 12V9q0-4 4-4h13l-3-3m3 3-3 3M21 12v3q0 4-4 4H4l3 3m-3-3 3-3",
+    "repeat-one": "M3 12V9q0-4 4-4h13l-3-3m3 3-3 3M21 12v3q0 4-4 4H4l3 3m-3-3 3-3 M10 10l2-1.5v7m-2 0h4"
+  },
+  "instrumentArea": {
+    "origin": [
+      72,
+      48
+    ],
+    "size": [
+      880,
+      395
+    ],
+    "coordinates": "panel-local pixels, x right, y down",
+    "angles": "clockwise radians",
+    "pivot": "pixels from sprite or atlas frame top left",
+    "rect": "x,y,width,height",
+    "rgb": "sRGB channels 0..255"
+  },
+  "instruments": {
+    "7": {
+      "key": "nixie",
+      "back": "nixie-back.png",
+      "front": "nixie-front.png",
+      "order": [
+        "back",
+        "cathode",
+        "tip",
+        "peak",
+        "front"
+      ],
+      "sprites": {
+        "cathode": {
+          "file": "nixie-cathode.png",
+          "pivot": [
+            23,
+            260
+          ],
+          "axis": "y",
+          "scaleY": [
+            0,
+            1
+          ],
+          "fixedBottomY": 310,
+          "litHeight": 240
+        },
+        "cell": {
+          "file": "nixie-cell.png",
+          "pivot": [
+            23,
+            6
+          ],
+          "repeatY": 6,
+          "maxCells": 40,
+          "alternativeTo": "cathode"
+        },
+        "tip": {
+          "file": "nixie-tip.png",
+          "pivot": [
+            29,
+            26
+          ],
+          "y": [
+            310,
+            70
+          ]
+        },
+        "peak": {
+          "file": "nixie-peak.png",
+          "pivot": [
+            25,
+            18
+          ],
+          "y": [
+            304,
+            64
+          ]
+        }
+      },
+      "columns": 16,
+      "firstX": 80,
+      "pitchX": 48,
+      "baseY": 310,
+      "travelY": -240,
+      "levelRange": [
+        0,
+        1
+      ],
+      "minLit": 0.01,
+      "minPeak": 0.025,
+      "peakOffsetY": -6,
+      "peakFallPerSecond": 0.18
+    },
+    "8": {
+      "key": "magic-eye",
+      "back": "magic-eye-back.png",
+      "front": "magic-eye-front.png",
+      "order": [
+        "back",
+        "right",
+        "left",
+        "front"
+      ],
+      "sprites": {
+        "right": {
+          "file": "magic-eye-right.png",
+          "pivot": [
+            160,
+            160
+          ],
+          "angleAtLevels0And1": [
+            1.265,
+            0.075
+          ],
+          "clipRelativeToCenter": [
+            0,
+            -160,
+            160,
+            320
+          ]
+        },
+        "left": {
+          "file": "magic-eye-left.png",
+          "pivot": [
+            160,
+            160
+          ],
+          "angleAtLevels0And1": [
+            -1.265,
+            -0.075
+          ],
+          "clipRelativeToCenter": [
+            -160,
+            -160,
+            160,
+            320
+          ]
+        }
+      },
+      "centers": [
+        [
+          222,
+          195
+        ],
+        [
+          658,
+          195
+        ]
+      ],
+      "radius": 116,
+      "apertureRadiansAtLevels0And1": [
+        2.53,
+        0.15
+      ],
+      "gapAxis": [
+        0,
+        -1
+      ],
+      "halfGapAtLevel0": 1.265,
+      "halfGapAtLevel1": 0.075,
+      "edgeRadius": [
+        28,
+        108
+      ],
+      "edgeWidths": [
+        6,
+        1.6
+      ],
+      "clipBeforeRotation": true
+    },
+    "9": {
+      "key": "reels",
+      "back": "reels-back.png",
+      "front": "reels-front.png",
+      "order": [
+        "back",
+        "tapeTail",
+        "tapeSpan",
+        "pack",
+        "reel",
+        "digits",
+        "pilot",
+        "needle",
+        "front"
+      ],
+      "sprites": {
+        "tapeSpan": {
+          "file": "reels-tape-span.png",
+          "pivot": [
+            0,
+            4
+          ],
+          "end": [
+            128,
+            4
+          ],
+          "lengthRange": [
+            185,
+            211.5986767444447
+          ]
+        },
+        "tapeTail": {
+          "file": "reels-tape-tail.png",
+          "pivot": [
+            354,
+            6
+          ],
+          "at": [
+            440,
+            326
+          ]
+        },
+        "reel": {
+          "file": "reels-reel.png",
+          "pivot": [
+            146,
+            146
+          ],
+          "rotationPeriod": 6.283185307179586,
+          "rotationSign": -1,
+          "angularSpeedRange": [
+            -2.3469387755102042,
+            -0.9126984126984127
+          ]
+        },
+        "pack": {
+          "file": "reels-pack.png",
+          "pivot": [
+            128,
+            128
+          ],
+          "radius": 126,
+          "scale": [
+            0.3888888888888889,
+            1
+          ]
+        },
+        "digits": {
+          "file": "reels-digits.png",
+          "pivot": [
+            11,
+            21
+          ],
+          "frame": [
+            22,
+            42
+          ],
+          "frames": 10,
+          "centers": [
+            [
+              405,
+              132
+            ],
+            [
+              427,
+              132
+            ],
+            [
+              453,
+              132
+            ],
+            [
+              475,
+              132
+            ]
+          ],
+          "format": "mmss"
+        },
+        "pilot": {
+          "file": "reels-pilot.png",
+          "pivot": [
+            12,
+            12
+          ],
+          "center": [
+            440,
+            91
+          ],
+          "opacity": [
+            0,
+            1
+          ]
+        },
+        "needle": {
+          "file": "reels-needle.png",
+          "pivot": [
+            4,
+            63
+          ],
+          "center": [
+            440,
+            271
+          ],
+          "angleAtLevels0And1": [
+            -0.84,
+            0.84
+          ],
+          "length": 60
+        }
+      },
+      "centers": [
+        [
+          238,
+          150
+        ],
+        [
+          642,
+          150
+        ]
+      ],
+      "radiusRange": [
+        49,
+        126
+      ],
+      "speedPxPerSecond": 115,
+      "tapePath": {
+        "relativeGuide": [
+          145,
+          157
+        ],
+        "guideRadius": 19,
+        "guideCenters": [
+          [
+            93,
+            307
+          ],
+          [
+            787,
+            307
+          ]
+        ],
+        "tailFromCenter": [
+          [
+            347,
+            326
+          ],
+          [
+            221,
+            369
+          ],
+          [
+            133,
+            368
+          ],
+          [
+            0,
+            368
+          ]
+        ],
+        "mirrorAxisX": 440,
+        "widths": [
+          4,
+          1.5
+        ],
+        "rgb": [
+          [
+            16,
+            9,
+            6
+          ],
+          [
+            146,
+            88,
+            54
+          ]
+        ]
+      }
+    },
+    "10": {
+      "key": "mechanical",
+      "back": "mechanical-back.png",
+      "front": "mechanical-front.png",
+      "order": [
+        "back",
+        "pointer",
+        "front"
+      ],
+      "sprites": {
+        "pointer": {
+          "file": "mechanical-pointer.png",
+          "pivot": [
+            29,
+            14
+          ],
+          "columns": 16,
+          "firstX": 42,
+          "pitchX": 53,
+          "y": [
+            316,
+            66
+          ],
+          "travelY": -250,
+          "stepMs": 50,
+          "damping": 0.54,
+          "stiffness": 0.24
+        }
+      }
+    },
+    "11": {
+      "key": "persistence",
+      "back": "persistence-back.png",
+      "front": "persistence-front.png",
+      "order": [
+        "back",
+        "traces",
+        "front"
+      ],
+      "sprites": {},
+      "traces": {
+        "rgb": [
+          [
+            128,
+            239,
+            255
+          ],
+          [
+            255,
+            189,
+            100
+          ]
+        ],
+        "baselineY": [
+          118,
+          272
+        ],
+        "x": [
+          60,
+          820
+        ],
+        "samples": 896,
+        "sampleRate": 32000,
+        "msPerDivision": 1.4,
+        "amplitudePx": 74,
+        "clip": [
+          28,
+          17,
+          824,
+          356
+        ],
+        "cornerRadius": 39,
+        "composite": "additive",
+        "current": {
+          "width": 1.7,
+          "alpha": 0.85
+        },
+        "halo": {
+          "width": 7,
+          "alpha": 0.09
+        },
+        "trail": {
+          "width": 1.1,
+          "alphaFactor": 0.155,
+          "decayPerStep": 0.16,
+          "pastFrames": 15,
+          "stepMs": 50
+        }
+      }
+    },
+    "12": {
+      "key": "liquid",
+      "back": "liquid-back.png",
+      "front": "liquid-front.png",
+      "order": [
+        "back",
+        "field",
+        "front"
+      ],
+      "sprites": {},
+      "field": {
+        "resolution": [
+          440,
+          197
+        ],
+        "destination": [
+          0,
+          0,
+          880,
+          395
+        ],
+        "clip": [
+          4,
+          4,
+          872,
+          387
+        ],
+        "cornerRadius": 26,
+        "rgb": {
+          "base": [
+            26,
+            7,
+            38
+          ],
+          "dyes": [
+            [
+              255,
+              79,
+              12
+            ],
+            [
+              236,
+              13,
+              99
+            ],
+            [
+              21,
+              184,
+              185
+            ]
+          ],
+          "edge": [
+            255,
+            185,
+            85
+          ]
+        },
+        "count": 19,
+        "radii": [
+          43,
+          29,
+          12
+        ],
+        "bandGain": 0.3,
+        "edgeCenter": 0.85,
+        "edgeSharpness": 2400,
+        "vignette": 0.36
+      }
+    },
+    "13": {
+      "key": "vfd",
+      "back": "vfd-back.png",
+      "front": "vfd-front.png",
+      "order": [
+        "back",
+        "off",
+        "on",
+        "peak",
+        "front"
+      ],
+      "sprites": {
+        "off": {
+          "file": "vfd-off.png",
+          "pivot": [
+            7,
+            5
+          ]
+        },
+        "on": {
+          "file": "vfd-on.png",
+          "pivot": [
+            17.5,
+            19
+          ]
+        },
+        "peak": {
+          "file": "vfd-peak.png",
+          "pivot": [
+            21.5,
+            21.5
+          ]
+        }
+      },
+      "columns": 64,
+      "rows": 32,
+      "firstCenterBottomLeft": [
+        30.5,
+        323.5
+      ],
+      "pitch": [
+        13,
+        -8.5
+      ],
+      "litGain": 1.12,
+      "peakFallRowsPerSecond": 4.6,
+      "levelRange": [
+        0,
+        1
+      ]
+    },
+    "14": {
+      "key": "chart",
+      "back": "chart-back.png",
+      "front": "chart-front.png",
+      "order": [
+        "back",
+        "paper",
+        "ink",
+        "shading",
+        "roller",
+        "upper",
+        "lower",
+        "elbow",
+        "penBlue",
+        "penRed",
+        "front"
+      ],
+      "sprites": {
+        "shading": {
+          "file": "chart-shading.png",
+          "pivot": [
+            0,
+            0
+          ],
+          "at": [
+            35,
+            15
+          ]
+        },
+        "roller": {
+          "file": "chart-roller.png",
+          "pivot": [
+            14,
+            186
+          ],
+          "frame": [
+            28,
+            372
+          ],
+          "frames": 32,
+          "centers": [
+            [
+              35,
+              197
+            ],
+            [
+              806,
+              197
+            ]
+          ],
+          "radius": 10,
+          "angularSpeed": -4
+        },
+        "upper": {
+          "file": "chart-upper.png",
+          "pivot": [
+            18,
+            24
+          ],
+          "end": [
+            109,
+            24
+          ],
+          "from": "elbow",
+          "to": "mount"
+        },
+        "lower": {
+          "file": "chart-lower.png",
+          "pivot": [
+            18,
+            24
+          ],
+          "end": [
+            109,
+            24
+          ],
+          "from": "nib",
+          "to": "elbow"
+        },
+        "elbow": {
+          "file": "chart-elbow.png",
+          "pivot": [
+            13,
+            13
+          ],
+          "at": "elbow"
+        },
+        "penBlue": {
+          "file": "chart-pen-blue.png",
+          "pivot": [
+            14,
+            14
+          ],
+          "at": "nib",
+          "aim": "elbow",
+          "x": 674,
+          "y": [
+            185,
+            49
+          ]
+        },
+        "penRed": {
+          "file": "chart-pen-red.png",
+          "pivot": [
+            14,
+            14
+          ],
+          "at": "nib",
+          "aim": "elbow",
+          "x": 674,
+          "y": [
+            345,
+            209
+          ]
+        }
+      },
+      "paper": {
+        "file": "chart-paper.png",
+        "clip": [
+          35,
+          15,
+          771,
+          364
+        ],
+        "pitchX": 320,
+        "velocity": [
+          -40,
+          0
+        ],
+        "grid": 8,
+        "majorGrid": 40,
+        "perforationPitch": 20
+      },
+      "ink": {
+        "rgb": [
+          [
+            21,
+            71,
+            115
+          ],
+          [
+            156,
+            48,
+            33
+          ]
+        ],
+        "width": [
+          1.6,
+          2.35
+        ],
+        "alpha": [
+          0.75,
+          0.97
+        ],
+        "poolRadius": 1.48
+      },
+      "geometry": {
+        "mounts": [
+          [
+            839,
+            117
+          ],
+          [
+            839,
+            277
+          ]
+        ],
+        "nibX": 674,
+        "nibYAtMinMax": [
+          [
+            185,
+            49
+          ],
+          [
+            345,
+            209
+          ]
+        ],
+        "inputDb": [
+          -36,
+          0
+        ],
+        "elbowFormula": "N + D/2 + sign * sqrt(91^2 / dot(D,D) - 0.25) * (-Dy,Dx), D = mount - nib N",
+        "lengths": [
+          91,
+          91
+        ],
+        "elbowSigns": [
+          -1,
+          1
+        ],
+        "travelY": -136
+      }
+    }
+  }
+}

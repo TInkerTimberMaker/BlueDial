@@ -1,6 +1,6 @@
 [Plymouth Theme]
-Name=Faceplate
-Description=Faceplate's picture while the player starts
+Name=Blue Dial
+Description=Blue Dial's picture while the player starts
 ModuleName=script
 
 [script]

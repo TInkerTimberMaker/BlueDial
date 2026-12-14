@@ -1,4 +1,4 @@
-//! Faceplate: a native touch front end for headless Plexamp.
+//! Blue Dial: a native touch front end for headless Plexamp.
 //!
 //! Environment:
 //!   PLEXAMP_URL           Plexamp's local API (default http://127.0.0.1:32500)
@@ -24,7 +24,7 @@ mod vu;
 
 use std::collections::HashMap;
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError};
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI32, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
@@ -72,6 +72,7 @@ const SAVER_MINUTES_KEY: &str = "saver-minutes";
 /// The waits the Screensaver page steps through, in minutes.
 const SAVER_MINUTES: &[u64] = &[1, 2, 5, 10, 15, 30, 60];
 const VU_VIEW: &str = "vu-view";
+const VU_FAVORITES: &str = "vu-favorites";
 const CARDS_KEY: &str = "cards";
 /// The cards that can sit beside Now Playing: (number in the UI, name, short name, what it is).
 const CARDS: &[(i32, &str, &str, &str)] = &[
@@ -81,6 +82,14 @@ const CARDS: &[(i32, &str, &str, &str)] = &[
     (4, "Equalizer", "Equalizer", "Ten faders that shape the sound"),
     (5, "Stats", "Stats", "Play counts and the numbers behind the song"),
 ];
+/// Blue Dial Studio's meters card is its Visualizers: the same card 3 under another name.
+const STUDIO_CARDS: &[(i32, &str, &str, &str)] = &[(3, "Visualizers", "Visualizers", "Meters, scopes, light shows and favorites")];
+
+/// A card's (name, short name, what it is) as the theme in use words them.
+fn card_words(id: i32, studio: bool) -> Option<(&'static str, &'static str, &'static str)> {
+    let named = |cards: &'static [(i32, &'static str, &'static str, &'static str)]| cards.iter().find(|card| card.0 == id).map(|card| (card.1, card.2, card.3));
+    named(if studio { STUDIO_CARDS } else { &[] }).or_else(|| named(CARDS))
+}
 const LOCAL_SETTINGS: &[LocalSetting] = &[
     (
         THEME_KEY,
@@ -94,6 +103,7 @@ const LOCAL_SETTINGS: &[LocalSetting] = &[
             ("night-ferry", "Night Ferry", "A harbour at night: navy, cream type and an amber lamp"),
             ("reading-room", "Reading Room", "A cloth-bound book: green boards, a cream page and a rust ribbon"),
             ("blue-dial-real", "Blue Dial Real", "Blue Dial as hardware: walnut, brushed aluminium and turned-metal keys"),
+            ("blue-dial-studio", "Blue Dial Studio", "Studio equipment: recessed glass, seated keys and lit indicators on one brushed plate"),
         ],
     ),
     (
@@ -186,6 +196,8 @@ const SETTINGS: &[(&str, &str, bool)] = &[
     ("sampleRateMatching", "Sample rate matching", false),
     ("sampleRateConversionQuality", "Resampling quality", false),
     ("qualityStreamingWiFi", "Streaming quality", false),
+    ("precacheNetworkSpeed", "Network speed limit", false),
+    ("cacheSize", "Cache size", false),
     ("equalizer", "Equalizer", true),
     ("autoPlayEnabled", "Autoplay when the queue ends", true),
 ];
@@ -482,6 +494,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             bluetooth::worker(bluetooth_requests, move |state| {
                 let _ = weak.upgrade_in_event_loop(move |ui| {
                     let connected = state.devices.iter().find(|device| device.connected).map(|device| device.name.clone());
+                    ui.set_bt_audio(state.devices.iter().any(|device| device.connected && device.audio));
                     ui.set_bt_summary(connected.unwrap_or_else(|| if state.on { "On".into() } else { "Off".into() }).into());
                     ui.set_bt_available(state.available);
                     ui.set_bt_on(state.on);
@@ -557,6 +570,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 if let Some(ui) = weak.upgrade() {
                     apply_local_settings(&ui);
                     show_local_settings(&ui);
+                    // The meters card is named for the theme.
+                    show_cards(&ui, &saved_cards());
                 }
                 return;
             }
@@ -566,6 +581,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     apply_local_settings(&ui);
     ui.set_spectrum(ModelRc::new(VecModel::from(vec![0.0f32; vu::BARS])));
     ui.set_spectrum_peaks(ModelRc::new(VecModel::from(vec![0.0f32; vu::BARS])));
+    // Blue Dial Studio flips Endless queue in place, and says beneath its name what On does.
+    if let Some((_, _, choices)) = local_setting(ENDLESS_KEY) {
+        ui.set_endless_detail(choices[0].2.into());
+    }
     ui.on_open_picker({
         let library = library.clone();
         let weak = ui.as_weak();
@@ -637,6 +656,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let browse = browse.clone();
         move || drop(browse.send(library::Request::FolderBack))
     });
+    ui.on_tag_total(|count, name, folders| tag_total(count.max(0) as usize, &name, folders).into());
+    ui.on_middle(|name, share| middle(&name, share).into());
     ui.on_lib_window({
         let browse = browse.clone();
         move |first, count| {
@@ -667,9 +688,53 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             }
         }
     });
-    // Which of its three faces the meters card last showed.
-    // Until one is chosen: the large needles over the left and right lamp strips.
-    ui.set_vu_view(std::fs::read_to_string(local_setting_file(VU_VIEW)).ok().and_then(|saved| saved.trim().parse().ok()).filter(|view| (0..3).contains(view)).unwrap_or(1));
+    // Which of its faces the meters card last showed: three in most themes, the ready
+    // instruments of the Visualizers in Blue Dial Studio. A theme without the saved one
+    // shows another (see `view_shown` and `vu-shown`) and leaves the saved choice alone.
+    ui.set_vu_view(saved_view(&std::fs::read_to_string(local_setting_file(VU_VIEW)).unwrap_or_default()));
+    // The Visualizers: the catalog, and the instruments starred, in the order starred.
+    let favorites = std::rc::Rc::new(std::cell::RefCell::new(parse_favorites(&std::fs::read_to_string(local_setting_file(VU_FAVORITES)).unwrap_or_default())));
+    ui.set_visualizers(ModelRc::new(VecModel::from(catalog_rows(&favorites.borrow()))));
+    show_favorites(&ui, &favorites.borrow());
+    ui.on_vis_toggle({
+        let (weak, favorites) = (ui.as_weak(), favorites.clone());
+        move |id| {
+            let mut favorites = favorites.borrow_mut();
+            if !toggle_favorite(&mut favorites, id) {
+                return;
+            }
+            save_local_choice(VU_FAVORITES, &favorites_text(&favorites));
+            if let Some(ui) = weak.upgrade() {
+                // The row is changed where it is, so the gallery keeps its tiles and its place.
+                let rows = ui.get_visualizers();
+                if let Some(mut row) = rows.row_data(id as usize) {
+                    row.favorite = favorites.contains(&id);
+                    rows.set_row_data(id as usize, row);
+                }
+                show_favorites(&ui, &favorites);
+            }
+        }
+    });
+    ui.on_vis_next({
+        let (weak, favorites) = (ui.as_weak(), favorites.clone());
+        move || {
+            let Some(ui) = weak.upgrade() else { return };
+            let next = next_view(ui.get_vu_shown(), &ready_favorites(&favorites.borrow()), ui.get_vis_star_cycle());
+            // Only a choice that is new is written.
+            if next != ui.get_vu_view() {
+                ui.set_vu_view(next);
+                save_local_choice(VU_VIEW, &next.to_string());
+            }
+        }
+    });
+    ui.set_tube_levels(ModelRc::new(VecModel::from(vec![0.0f32; vu::BARS])));
+    ui.set_tube_peaks(ModelRc::new(VecModel::from(vec![0.0f32; vu::BARS])));
+    ui.set_pointer_places(ModelRc::new(VecModel::from(vec![0.0f32; vu::BARS])));
+    ui.set_reels(ModelRc::new(VecModel::from(vu::reels(0.0, 1.0).map(reel_side).to_vec())));
+    ui.set_reel_digits(ModelRc::new(VecModel::from(vec![0; 4])));
+    ui.set_chart_ink(ModelRc::new(VecModel::from(vec![slint::SharedString::new(); 4])));
+    ui.set_chart_pens(ModelRc::new(VecModel::from(vec![chart_pen(0, None), chart_pen(1, None)])));
+    ui.set_fall_traces(ModelRc::new(VecModel::from(vec![slint::SharedString::new(); vu::Waterfall::ROWS])));
     ui.on_vu_view_changed(|view| save_local_choice(VU_VIEW, &view.to_string()));
     show_cards(&ui, &saved_cards());
     ui.on_card_toggle({
@@ -961,6 +1026,254 @@ fn attractor_worker(config: Config, ui: Weak<AppWindow>, music: attractor::Share
 /// How often the level meters' needles are moved, and how quickly a needle
 /// settles on a new reading (a VU meter takes about a third of a second).
 const METER_FRAME: Duration = Duration::from_millis(40);
+/// The meters card has `PLAIN_VIEWS` views outside Blue Dial Studio: 0 needles over bars,
+/// 1 needles alone, 2 bars alone. Studio has the Visualizers' instruments instead, 1 to 14
+/// (see `INSTRUMENTS`); 0 is kept for the other themes' mixed view and is never one of them.
+/// A saved view is any of 0 to 14: `SAVED_VIEWS` is one past the last.
+const SAVED_VIEWS: i32 = 15;
+const PLAIN_VIEWS: i32 = 3;
+/// Until a view is chosen, or when the saved one cannot be shown: the large needles
+/// over the left and right lamp strips (Classic VU).
+const USUAL_VIEW: i32 = 1;
+
+/// The Visualizers' families in the gallery's order; the last holds whatever is starred.
+const FAMILIES: &[&str] = &["Meters", "Analyzers", "Oscilloscopes", "Light Shows", "Mechanical", "Favorites"];
+const FAVORITES_FAMILY: i32 = 5;
+
+/// One instrument of Blue Dial Studio's Visualizers card.
+struct Instrument {
+    /// Saved and never changed, whatever order the gallery shows.
+    id: i32,
+    name: &'static str,
+    /// Its place in `FAMILIES`, and its turn among that family's instruments in the gallery.
+    family: i32,
+    turn: i32,
+    /// Built and drawn in ui/app.slint. Only these are shown, in the gallery and by a tap.
+    ready: bool,
+}
+
+/// The one catalog of instruments. To bring one in: draw its view and its thumbnail in
+/// ui/app.slint, then set `ready` here.
+const INSTRUMENTS: &[Instrument] = &[
+    Instrument { id: 1, name: "Classic VU", family: 0, turn: 0, ready: true },
+    Instrument { id: 2, name: "LED Spectrum", family: 1, turn: 0, ready: true },
+    Instrument { id: 3, name: "Amber VU", family: 0, turn: 1, ready: true },
+    Instrument { id: 4, name: "Stereo Scope", family: 2, turn: 0, ready: true },
+    Instrument { id: 5, name: "Color Organ", family: 3, turn: 0, ready: true },
+    Instrument { id: 6, name: "Spectrum Waterfall", family: 1, turn: 2, ready: true },
+    Instrument { id: 7, name: "Nixie Tubes", family: 1, turn: 1, ready: true },
+    Instrument { id: 8, name: "Magic Eye", family: 2, turn: 2, ready: true },
+    Instrument { id: 9, name: "Reel-to-Reel", family: 4, turn: 0, ready: true },
+    Instrument { id: 10, name: "Mechanical Spectrum", family: 0, turn: 2, ready: true },
+    Instrument { id: 11, name: "Persistence Scope", family: 2, turn: 1, ready: true },
+    Instrument { id: 12, name: "Liquid Light", family: 3, turn: 1, ready: true },
+    Instrument { id: 13, name: "VFD Dot Matrix", family: 1, turn: 3, ready: true },
+    Instrument { id: 14, name: "Chart Recorder", family: 4, turn: 1, ready: true },
+];
+
+fn instrument(id: i32) -> Option<&'static Instrument> {
+    INSTRUMENTS.iter().find(|instrument| instrument.id == id)
+}
+
+fn view_ready(id: i32) -> bool {
+    instrument(id).is_some_and(|instrument| instrument.ready)
+}
+
+/// The saved view of the meters card: 0 to 14, anything else is the usual one.
+fn saved_view(saved: &str) -> i32 {
+    saved.trim().parse().ok().filter(|view| (0..SAVED_VIEWS).contains(view)).unwrap_or(USUAL_VIEW)
+}
+
+/// The view the meters card shows for a saved view. Blue Dial Studio shows an instrument
+/// that is ready, and Classic VU for anything else (the other themes' mixed view 0 among
+/// them); the other themes show their own three, and the usual one for an instrument.
+/// (The same rule is `vu-shown` in ui/app.slint.)
+fn view_shown(saved: i32, studio: bool) -> i32 {
+    let has = if studio { view_ready(saved) } else { (0..PLAIN_VIEWS).contains(&saved) };
+    if has { saved } else { USUAL_VIEW }
+}
+
+/// The starred instruments as saved: ids apart by commas, in the order starred. Anything
+/// that is not an instrument (0 among them) is dropped, and so is a second mention.
+fn parse_favorites(saved: &str) -> Vec<i32> {
+    let mut favorites = Vec::new();
+    for id in saved.split(|c: char| c == ',' || c.is_whitespace()).filter_map(|part| part.parse::<i32>().ok()) {
+        if instrument(id).is_some() && !favorites.contains(&id) {
+            favorites.push(id);
+        }
+    }
+    favorites
+}
+
+fn favorites_text(favorites: &[i32]) -> String {
+    favorites.iter().map(|id| id.to_string()).collect::<Vec<_>>().join(",")
+}
+
+/// Star an instrument, or take its star away. False if there is no such instrument.
+fn toggle_favorite(favorites: &mut Vec<i32>, id: i32) -> bool {
+    if instrument(id).is_none() {
+        return false;
+    }
+    match favorites.iter().position(|starred| *starred == id) {
+        Some(place) => drop(favorites.remove(place)),
+        None => favorites.push(id),
+    }
+    true
+}
+
+/// The starred instruments that can be shown, in the order starred.
+fn ready_favorites(favorites: &[i32]) -> Vec<i32> {
+    favorites.iter().copied().filter(|id| view_ready(*id)).collect()
+}
+
+/// The instrument a tap on the glass goes on to. Usually the next ready one by id, the
+/// first after the last. When an instrument was chosen from Favorites (`star_cycle`) and
+/// two or more are starred, the next of those in the order starred; if the one showing
+/// has lost its star, the first of them.
+fn next_view(current: i32, favorites: &[i32], star_cycle: bool) -> i32 {
+    if star_cycle && favorites.len() >= 2 {
+        return match favorites.iter().position(|id| *id == current) {
+            Some(place) => favorites[(place + 1) % favorites.len()],
+            None => favorites[0],
+        };
+    }
+    let mut ready: Vec<i32> = INSTRUMENTS.iter().filter(|instrument| instrument.ready).map(|instrument| instrument.id).collect();
+    ready.sort_unstable();
+    ready.iter().copied().find(|id| *id > current).or(ready.first().copied()).unwrap_or(USUAL_VIEW)
+}
+
+/// The catalog as the UI has it: row n is instrument n, and row 0 is no instrument.
+/// `place` counts the ready instruments of the same family that come before in the gallery.
+fn catalog_rows(favorites: &[i32]) -> Vec<Visualizer> {
+    (0..SAVED_VIEWS)
+        .map(|id| match instrument(id) {
+            Some(found) => Visualizer {
+                id,
+                name: found.name.into(),
+                family: found.family,
+                place: INSTRUMENTS.iter().filter(|other| other.ready && other.family == found.family && other.turn < found.turn).count() as i32,
+                ready: found.ready,
+                favorite: favorites.contains(&id),
+            },
+            None => Visualizer { id, family: -1, ..Default::default() },
+        })
+        .collect()
+}
+
+/// The gallery's families with how many ready instruments each has. One with none is not
+/// shown, except Favorites, which always is; `slot` is a shown family's row in the selector.
+fn family_rows(favorites: &[i32]) -> Vec<VisFamily> {
+    let mut slot = 0;
+    FAMILIES
+        .iter()
+        .enumerate()
+        .map(|(id, name)| {
+            let id = id as i32;
+            let count = if id == FAVORITES_FAMILY {
+                ready_favorites(favorites).len()
+            } else {
+                INSTRUMENTS.iter().filter(|instrument| instrument.ready && instrument.family == id).count()
+            } as i32;
+            let shown = count > 0 || id == FAVORITES_FAMILY;
+            let row = VisFamily { id, name: (*name).into(), count, slot, shown };
+            slot += shown as i32;
+            row
+        })
+        .collect()
+}
+
+/// Show what is starred: the Favorites family's tiles and every family's count. With fewer
+/// than two starred, a tap goes round all the instruments again.
+fn show_favorites(ui: &AppWindow, favorites: &[i32]) {
+    let ready = ready_favorites(favorites);
+    let rows = catalog_rows(favorites);
+    if ready.len() < 2 {
+        ui.set_vis_star_cycle(false);
+    }
+    ui.set_vis_favorites(ModelRc::new(VecModel::from(
+        ready.iter().enumerate().map(|(place, id)| Visualizer { place: place as i32, ..rows[*id as usize].clone() }).collect::<Vec<_>>(),
+    )));
+    ui.set_vis_families(ModelRc::new(VecModel::from(family_rows(favorites))));
+}
+
+/// How large the stereo scope draws the sound. The meters' gain brings music up to
+/// needle height, which would send a wave's peaks well off the tube; this brings
+/// them back to about its edge. It is the same for both channels.
+const SCOPE_TRIM: f32 = 0.55;
+/// The scope's tube, in pixels: full scale of one channel alone reaches this far from the centre.
+const SCOPE_REACH: f32 = 125.0;
+const SCOPE_RADIUS: f32 = 179.0;
+/// Half the height of a side trace.
+const SCOPE_SWING: f32 = 63.0;
+/// How many samples the figure on the tube joins up: 16 ms.
+const SCOPE_FIGURE: usize = 512;
+/// The tube's glow: this many earlier figures linger, none older than this.
+const SCOPE_TRAIL: usize = 4;
+const SCOPE_LINGER: Duration = Duration::from_millis(190);
+/// A wave has to dip this far below zero before its climb back counts as a place to lock on.
+const SCOPE_LOCK: f32 = 0.02;
+
+/// Where one moment of the two channels falls on the scope's tube, from its centre:
+/// across by their difference, up (so negative) by their sum. The same sound in both
+/// is a point on the upright line; one the reverse of the other, on the level line.
+fn scope_point(left: f32, right: f32) -> (f32, f32) {
+    (SCOPE_REACH * SCOPE_TRIM * (left - right), -SCOPE_REACH * SCOPE_TRIM * (left + right))
+}
+
+/// The figure the latest pairs draw on the tube, as the points of a path in a square
+/// two radii wide. Empty when there is nothing to draw.
+fn scope_figure(pairs: &[[f32; 2]]) -> String {
+    use std::fmt::Write;
+    let mut path = String::with_capacity(SCOPE_FIGURE * 13);
+    for (index, pair) in pairs[pairs.len().saturating_sub(SCOPE_FIGURE)..].iter().enumerate() {
+        let (x, y) = scope_point(pair[0], pair[1]);
+        // The tube's edge cuts the figure off; this only keeps wild numbers out of the path.
+        let (x, y) = (x.clamp(-2.0 * SCOPE_RADIUS, 2.0 * SCOPE_RADIUS), y.clamp(-2.0 * SCOPE_RADIUS, 2.0 * SCOPE_RADIUS));
+        let _ = write!(path, "{}{:.1} {:.1}", if index == 0 { "M" } else { "L" }, SCOPE_RADIUS + x, SCOPE_RADIUS + y);
+    }
+    path
+}
+
+/// One channel against time for the side of the scope, held still on a climb through
+/// zero: 448 samples half a pixel apart, in a box 224 wide and 126 high.
+fn scope_trace(pairs: &[[f32; 2]], side: usize) -> String {
+    use std::fmt::Write;
+    let samples: Vec<f32> = pairs.iter().map(|pair| pair[side] * SCOPE_TRIM).collect();
+    let Some(start) = vu::locked(&samples, vu::TRACE, SCOPE_LOCK * SCOPE_TRIM) else {
+        return scope_rest();
+    };
+    let mut path = String::with_capacity(vu::TRACE * 12);
+    for (index, sample) in samples[start..start + vu::TRACE].iter().enumerate() {
+        let _ = write!(path, "{}{:.1} {:.1}", if index == 0 { "M" } else { "L" }, index as f32 / 2.0, SCOPE_SWING - SCOPE_SWING * sample.clamp(-1.0, 1.0));
+    }
+    path
+}
+
+/// A side trace with nothing to show: a level line.
+fn scope_rest() -> String {
+    format!("M0 {SCOPE_SWING} L{} {SCOPE_SWING}", vu::TRACE / 2)
+}
+
+/// One row of the spectrum waterfall as a path in the 880 by 395 instrument area:
+/// `age` is how many tenths of a second ago it was heard. Older rows are drawn higher,
+/// narrower and lower, as if further away; the line is smoothed between the middles of
+/// neighbouring bands only, and starts and ends on its own baseline.
+fn fall_trace(row: &[f32; vu::BARS], age: usize) -> String {
+    use std::fmt::Write;
+    let depth = age as f32 / (vu::Waterfall::ROWS - 1) as f32;
+    let (half, base, tall) = (376.0 * (1.0 - 0.28 * depth), 343.0 - 217.0 * depth, 126.0 - 50.0 * depth);
+    let (left, step) = (440.0 - half, half / vu::BARS as f32);
+    let mut path = String::with_capacity(40 * vu::BARS + 32);
+    let _ = write!(path, "M{left:.1} {base:.1}");
+    let mut last = base;
+    for (band, value) in row.iter().enumerate() {
+        let (x, y) = (left + step * (2 * band + 1) as f32, base - value.clamp(0.0, 1.0) * tall);
+        let _ = write!(path, "C{0:.1} {last:.1} {0:.1} {y:.1} {x:.1} {y:.1}", x - step);
+        last = y;
+    }
+    let _ = write!(path, "L{:.1} {base:.1}", 440.0 + half);
+    path
+}
 const METER_SETTLE_SECS: f32 = 0.085;
 
 /// Moves the needles of the level meters while they are on screen.
@@ -1452,6 +1765,20 @@ fn ago(then: i64, now: i64) -> String {
     }
 }
 
+/// One entry of a most-played list as Blue Dial Studio shows it: every part the
+/// server gave, in words where it is a length or a date, and empty where it gave none.
+fn played_row(entry: &plexamp::Played, now: i64) -> PlayedRow {
+    PlayedRow {
+        title: entry.title.as_str().into(),
+        artist: entry.artist.as_str().into(),
+        album: entry.album.as_str().into(),
+        rating_key: entry.rating_key.as_str().into(),
+        length: if entry.duration_ms > 0 { clock(entry.duration_ms).into() } else { Default::default() },
+        last: if entry.last_played > 0 { ago(entry.last_played, now).into() } else { Default::default() },
+        plays: grouped(entry.plays).into(),
+    }
+}
+
 /// What the server knows about one track, as the rows of the stats card.
 fn track_stat_rows(track: &serde_json::Value, now: i64) -> Vec<(String, String)> {
     let mut rows: Vec<(String, String)> = Vec::new();
@@ -1636,14 +1963,19 @@ fn apply_equalizer(client: &mut Client, request: EqRequest, ui: &Weak<AppWindow>
         EqRequest::Load => client.settings().map(|settings| {
             let (mut levels, mut on) = (eq_levels(&settings), settings["equalizer"].as_bool().unwrap_or(false));
             // A player seen for the first time gets the starting setting on its faders,
-            // the equalizer switched on and a moderate volume, unless the faders have
-            // been moved already.
+            // the equalizer switched on, a moderate volume and room to fetch large
+            // recordings, unless the faders have been moved already.
             let started = local_setting_file(EQ_STARTED);
             if let Some(first) = eq_to_start(&levels, started.exists()) {
                 if client.set_setting("equalizerValues", &eq_text(&first)).is_ok() {
                     levels = first.to_vec();
                     on = on || client.set_setting("equalizer", "true").is_ok();
                     let _ = client.playback("setParameters", &[("volume", FIRST_VOLUME.to_string())]);
+                    // Plexamp fetches music at no more than 5 Mbps to begin with, which is
+                    // less than a 24-bit 192 kHz recording needs to play without gaps.
+                    if settings["precacheNetworkSpeed"].as_i64() == Some(5) {
+                        let _ = client.set_setting("precacheNetworkSpeed", "50");
+                    }
                 }
             }
             let _ = write_whole(&started, "1");
@@ -1743,14 +2075,314 @@ impl Backlight {
     }
 }
 
+/// A picture being put together: four bytes a pixel, the colours already multiplied by
+/// their alpha so one can be laid over another with a single sum.
+#[derive(Clone)]
+struct Glass {
+    width: usize,
+    height: usize,
+    pixels: Vec<[u8; 4]>,
+}
+
+impl Glass {
+    fn clear(width: usize, height: usize) -> Self {
+        Self { width, height, pixels: vec![[0; 4]; width * height] }
+    }
+
+    /// One of the program's own PNG pictures.
+    fn decode(png: &[u8]) -> Self {
+        let decoded = image::load_from_memory(png).expect("a picture built into the program").to_rgba8();
+        let pixels = decoded
+            .pixels()
+            .map(|pixel| {
+                let [red, green, blue, alpha] = pixel.0;
+                let scaled = |colour: u8| ((colour as u32 * alpha as u32 + 127) / 255) as u8;
+                [scaled(red), scaled(green), scaled(blue), alpha]
+            })
+            .collect();
+        Self { width: decoded.width() as usize, height: decoded.height() as usize, pixels }
+    }
+
+    /// Lay `over` on this with its top left corner at (`x`, `y`), which need not fall on
+    /// whole pixels: between them it is spread over its neighbours. For making the cached
+    /// pieces; `lay` is the quick one.
+    fn stamp(&mut self, over: &Glass, x: f32, y: f32) {
+        let (left, top) = (x.floor(), y.floor());
+        let (across, down) = (x - left, y - top);
+        let at = |column: isize, row: isize| -> [f32; 4] {
+            if column < 0 || row < 0 || column >= over.width as isize || row >= over.height as isize {
+                return [0.0; 4];
+            }
+            over.pixels[row as usize * over.width + column as usize].map(|part| part as f32)
+        };
+        for row in 0..=over.height as isize {
+            for column in 0..=over.width as isize {
+                let (to_x, to_y) = (left as isize + column, top as isize + row);
+                if to_x < 0 || to_y < 0 || to_x >= self.width as isize || to_y >= self.height as isize {
+                    continue;
+                }
+                let (a, b, c, d) = (at(column - 1, row - 1), at(column, row - 1), at(column - 1, row), at(column, row));
+                let source: [f32; 4] = std::array::from_fn(|part| {
+                    (a[part] * across + b[part] * (1.0 - across)) * down + (c[part] * across + d[part] * (1.0 - across)) * (1.0 - down)
+                });
+                if source[3] <= 0.0 {
+                    continue;
+                }
+                let under = &mut self.pixels[to_y as usize * self.width + to_x as usize];
+                for part in 0..4 {
+                    under[part] = (source[part] + under[part] as f32 * (1.0 - source[3] / 255.0)).round().min(255.0) as u8;
+                }
+            }
+        }
+    }
+
+    /// Lay the rows of `over` from `first` down on this, its top left corner at the whole pixel (`x`, `y`).
+    fn lay(&mut self, over: &Glass, x: usize, y: usize, first: usize) {
+        for row in first..over.height.min(self.height.saturating_sub(y)) {
+            let width = over.width.min(self.width.saturating_sub(x));
+            let source = &over.pixels[row * over.width..row * over.width + width];
+            let under = &mut self.pixels[(y + row) * self.width + x..(y + row) * self.width + x + width];
+            for (under, source) in under.iter_mut().zip(source) {
+                if source[3] == 0 {
+                    continue;
+                }
+                let keep = 255 - source[3] as u32;
+                for part in 0..4 {
+                    under[part] = (source[part] as u32 + (under[part] as u32 * keep + 127) / 255).min(255) as u8;
+                }
+            }
+        }
+    }
+
+    fn picture(&self) -> Pixels {
+        Pixels::clone_from_slice(self.pixels.as_flattened(), self.width as u32, self.height as u32)
+    }
+}
+
+/// The VFD dot matrix's cells, drawn here rather than as 2048 elements: one picture of the
+/// part of the instrument area the cells and their glow can reach, made again only when a
+/// column's height or a peak mark's row changes. The unlit array and a lit column of each
+/// height (so the glow at its top is whole) are made once.
+struct Matrix {
+    unlit: Glass,
+    /// A column with 0 to 32 cells lit: 35 wide, from the top of the highest cell's glow down.
+    columns: Vec<Glass>,
+    /// The peak mark, for a row whose top edge is on a whole pixel and for one half a pixel down.
+    marks: [Glass; 2],
+    /// Each column's peak mark, in rows, and how long it still hangs before it falls
+    /// `vu::CELL_FALL` rows a second.
+    holds: [f32; vu::COLUMNS],
+    hangs: [f32; vu::COLUMNS],
+    /// The heights and peak rows of the picture last made.
+    drawn: Option<([u8; vu::COLUMNS], [u8; vu::COLUMNS])>,
+}
+
+impl Matrix {
+    /// Where the picture sits in the 880 by 395 instrument area, and its size: from the
+    /// leftmost peak mark's glow to the rightmost, the highest mark to the lowest.
+    const AT: (usize, usize) = (9, 38);
+    const SIZE: (usize, usize) = (862, 308);
+    /// Cell (0, 0), bottom left, is centred on (30.5, 323.5); columns are 13 apart and rows 8.5.
+    const PITCH: (f32, f32) = (13.0, 8.5);
+    /// A lit column's picture starts this far down the instrument area.
+    const COLUMN_TOP: usize = 41;
+
+    fn new() -> Self {
+        let off = Glass::decode(include_bytes!("../ui/studio/vfd-off.png"));
+        let on = Glass::decode(include_bytes!("../ui/studio/vfd-on.png"));
+        let peak = Glass::decode(include_bytes!("../ui/studio/vfd-peak.png"));
+        let mut unlit = Glass::clear(Self::SIZE.0, Self::SIZE.1);
+        for column in 0..vu::COLUMNS {
+            for row in 0..vu::CELLS {
+                // The unlit cell's picture is 14 by 10 about its centre.
+                unlit.stamp(&off, 30.5 - 7.0 + Self::PITCH.0 * column as f32 - Self::AT.0 as f32, 323.5 - 5.0 - Self::PITCH.1 * row as f32 - Self::AT.1 as f32);
+            }
+        }
+        // The lit cell's picture is 35 by 38 about its centre, glow and all.
+        let mut columns = vec![Glass::clear(on.width, 323 + 19 + 1 - Self::COLUMN_TOP)];
+        for cells in 1..=vu::CELLS {
+            let mut column = columns[cells - 1].clone();
+            column.stamp(&on, 0.0, 323.5 - 19.0 - Self::PITCH.1 * (cells - 1) as f32 - Self::COLUMN_TOP as f32);
+            columns.push(column);
+        }
+        let mut marks = [Glass::clear(peak.width, peak.height + 1), Glass::clear(peak.width, peak.height + 1)];
+        marks[0].stamp(&peak, 0.0, 0.0);
+        marks[1].stamp(&peak, 0.0, 0.5);
+        Self { unlit, columns, marks, holds: [0.0; vu::COLUMNS], hangs: [0.0; vu::COLUMNS], drawn: None }
+    }
+
+    /// All dark, the peak marks gone.
+    fn reset(&mut self) {
+        self.holds = [0.0; vu::COLUMNS];
+        self.hangs = [0.0; vu::COLUMNS];
+        self.drawn = None;
+    }
+
+    /// The array with nothing lit.
+    fn rest(&self) -> Pixels {
+        self.unlit.picture()
+    }
+
+    /// `secs` more have passed with the bands at `bands`: the picture, if it has changed.
+    fn step(&mut self, secs: f32, bands: &[f32; vu::BARS]) -> Option<Pixels> {
+        let (mut cells, mut tops) = ([0u8; vu::COLUMNS], [0u8; vu::COLUMNS]);
+        for column in 0..vu::COLUMNS {
+            cells[column] = vu::matrix_cells(bands, column) as u8;
+            vu::hung(&mut self.holds[column], &mut self.hangs[column], cells[column] as f32, secs, vu::CELL_FALL);
+            tops[column] = self.holds[column].round() as u8;
+        }
+        if self.drawn == Some((cells, tops)) {
+            return None;
+        }
+        self.drawn = Some((cells, tops));
+        let mut glass = self.unlit.clone();
+        for (column, lit) in cells.iter().enumerate() {
+            if *lit > 0 {
+                // Nothing of the column's picture is above its highest cell's glow.
+                let first = (323.5 - 19.0 - Self::PITCH.1 * (*lit - 1) as f32).floor() as usize - Self::COLUMN_TOP;
+                glass.lay(&self.columns[*lit as usize], 13 + 13 * column - Self::AT.0, Self::COLUMN_TOP - Self::AT.1, first);
+            }
+        }
+        // The marks go over the columns: 43 square about the centre of row `top` - 1.
+        for (column, top) in tops.iter().enumerate() {
+            if *top > 0 {
+                let y = 323.5 - 21.5 - Self::PITCH.1 * (*top - 1) as f32;
+                glass.lay(&self.marks[if y.fract() == 0.0 { 0 } else { 1 }], 9 + 13 * column - Self::AT.0, y.floor() as usize - Self::AT.1, 0);
+            }
+        }
+        Some(glass.picture())
+    }
+}
+
+/// One reel of the tape deck as ui/app.slint is given it.
+fn reel_side(reel: vu::Reel) -> ReelSide {
+    let [span_x, span_y, span_length, span_turn] = reel.span;
+    ReelSide { radius: reel.radius, turn: reel.turn, span_x, span_y, span_length, span_turn }
+}
+
+/// One pen of the chart recorder writing `levels` (decibels), or at the foot of its travel.
+fn chart_pen(side: usize, levels: Option<[f32; 2]>) -> ChartPen {
+    let pen = vu::pen(side, vu::nib_y(side, levels.map_or(-36.0, |levels| levels[side])));
+    ChartPen { nib: pen.nib, elbow_x: pen.elbow.0, elbow_y: pen.elbow.1, upper: pen.upper, lower: pen.lower }
+}
+
+/// The paper's window in the chart recorder starts here in the instrument area; the ink
+/// is drawn within it.
+const CHART_WINDOW: (f32, f32) = (35.0, 15.0);
+/// The paper repeats every 320 px, and a roller (10 px in radius, 32 pictures to a turn)
+/// rolls with it.
+const CHART_TILE: f64 = 320.0;
+const CHART_ROLLER: f64 = 10.0;
+
+/// One channel's line on the chart, as two paths within the paper's window: the whole
+/// line, and again just the stretches where the pen hardly moved up or down, which are
+/// drawn wider, as ink pools where a pen dwells.
+fn chart_ink(chart: &vu::Chart, side: usize) -> [String; 2] {
+    use std::fmt::Write;
+    let (mut line, mut pooled) = (String::with_capacity(chart.marks().len() * 12), String::new());
+    let mut before: Option<(f32, f32)> = None;
+    let mut dwelling = false;
+    for (back, levels) in chart.marks() {
+        let (x, y) = (vu::NIB_X - CHART_WINDOW.0 - back, vu::nib_y(side, levels[side]) - CHART_WINDOW.1);
+        let _ = write!(line, "{}{x:.1} {y:.1}", if before.is_none() { "M" } else { "L" });
+        match before {
+            Some((before_x, before_y)) if (y - before_y).abs() < 0.9 => {
+                if !dwelling {
+                    let _ = write!(pooled, "M{before_x:.1} {before_y:.1}");
+                }
+                let _ = write!(pooled, "L{x:.1} {y:.1}");
+                dwelling = true;
+            }
+            _ => dwelling = false,
+        }
+        before = Some((x, y));
+    }
+    [line, pooled]
+}
+
+/// How often the liquid light is drawn again. (The worker looks every `METER_FRAME`, so
+/// this is kept to a whole number of those.) Its size is `vu::LIQUID_SIZE`.
+const LIQUID_EVERY: Duration = Duration::from_millis(40);
+/// Where the liquid light's drifting starts: the study's own starting time.
+const LIQUID_START: f32 = 1.3;
+
+/// What one of the later instruments (7 the Nixie tubes, 8 the magic eye, 9 the tape deck,
+/// 10 the mechanical spectrum, 11 the persistence scope, 12 the liquid light, 13 the dot
+/// matrix, 14 the chart recorder) is to show next.
+enum Staged {
+    /// Both reels, the counter's four digits, and whether the tape is running.
+    Reels([vu::Reel; 2], [i32; 4], bool),
+    /// The scope's lines as a picture of light (`vu::Persistence`), or none for a dark screen.
+    Sweeps(Option<Pixels>),
+    Liquid(Pixels),
+    /// How far the paper has moved along its repeat (px), which picture of the rollers,
+    /// the four paths of ink (see `chart_ink`, left then right), and what the pens write.
+    Chart(f32, i32, [String; 4], Option<[f32; 2]>),
+    /// The glow in each tube and its peak mark, 0 to 1.
+    Tubes([f32; vu::BARS], [f32; vu::BARS]),
+    /// Each eye's half gap, in radians.
+    Eye([f32; 2]),
+    /// Where each pointer is on its scale, 0 to 1.
+    Pointers([f32; vu::BARS]),
+    Matrix(Pixels),
+}
+
+/// The Nixie tubes' peak marks drift down this much of the scale a second, with no hang:
+/// slower than the other spectrums', which suits them.
+const TUBE_PEAK_FALL: f32 = 0.18;
+
 fn meter_worker(config: Config, ui: Weak<AppWindow>, music: attractor::Shared) {
     let mut client = Client::new(config);
     let showing = Arc::new(AtomicBool::new(false));
     let live: vu::Shared = Arc::default();
+    // Blue Dial Studio's further views of the meters card: which one is showing (3 the amber
+    // needles, 4 the scope, 5 the colour organ, 6 the waterfall, 7 the Nixie tubes, 8 the
+    // magic eye, 9 the tape deck, 10 the mechanical spectrum, 11 the persistence scope, 12 the
+    // liquid light, 13 the dot matrix, 14 the chart recorder), or -1. Their extra work is
+    // only done while they show, and they are never given the stored curve: with no sound
+    // heard they rest.
+    let further = Arc::new(AtomicI32::new(-1));
+    let scope: vu::SharedScope = Arc::default();
+    // How many of each block's pairs of samples a scope wants kept: none, or as many as it shows.
+    let scope_wanted = Arc::new(AtomicUsize::new(0));
     {
-        let (live, showing) = (live.clone(), showing.clone());
-        thread::spawn(move || vu::worker(live, showing));
+        let (live, scope, showing, scope_wanted) = (live.clone(), scope.clone(), showing.clone(), scope_wanted.clone());
+        thread::spawn(move || vu::worker(live, scope, showing, scope_wanted));
     }
+    // The scope: the block last drawn, the figures before it (newest first, with when each was drawn)
+    // and whether it is drawn at rest.
+    let mut scope_block = 0u64;
+    let mut scope_now = String::new();
+    let mut scope_trail: std::collections::VecDeque<(Instant, String)> = std::collections::VecDeque::new();
+    let mut scope_resting = false;
+    // The waterfall, and which listening its rows belong to.
+    let mut falls = vu::Waterfall::default();
+    let mut falls_session = 0u32;
+    // The later instruments. Each moves only while it is the one on the glass, by the time
+    // that has really passed, and is put back to rest when another takes its place.
+    let mut staged_view = -1;
+    let mut staged_at = Instant::now();
+    let mut staged_session = 0u32;
+    let mut tube_peaks = [0.0f32; vu::BARS];
+    let mut pointers = vu::Pointers::default();
+    let mut matrix = Matrix::new();
+    // The unlit array is there from the start, so the instrument never comes up bare.
+    let mut matrix_first = Some(matrix.rest());
+    // The tape deck: what was last sent, so nothing is sent while the tape stands still.
+    let mut reels_sent: Option<([vu::Reel; 2], [i32; 4], bool)> = None;
+    // The persistence scope's sweeps. Its own, apart from the stereo scope's figures above.
+    let mut sweeps = vu::Persistence::new();
+    // The liquid light: its field, how far its drifting has got, and the bands it was last drawn with.
+    let mut liquid = vu::Liquid::new(vu::LIQUID_SIZE.0, vu::LIQUID_SIZE.1);
+    let mut liquid_time = LIQUID_START;
+    let mut liquid_drawn: Option<(Instant, [f32; vu::BARS])> = None;
+    // The chart recorder: its paper, the block of sound last written on it, and what was last sent.
+    let mut chart = vu::Chart::default();
+    let mut chart_block: Option<Instant> = None;
+    let mut chart_sent: Option<(f64, Option<[f32; 2]>)> = None;
+    // Where the song was the last time round, to tell a move through it from playing on.
+    let mut tape_before = (String::new(), 0.0f64);
+    let demo = std::env::var_os("FACEPLATE_VU_DEMO").is_some();
     let mut track = String::new();
     let mut levels = attractor::Levels::default();
     // (needle, the wander of its own that sets it apart from the other)
@@ -1791,13 +2423,91 @@ fn meter_worker(config: Config, ui: Weak<AppWindow>, music: attractor::Shared) {
         // needle wanders a little either side of it, more when the music is loud.
         let moving = now.playing && reading > 0.0;
         // The sound itself, when it has been heard in the last second.
-        let real = Some(*live.lock().unwrap()).filter(|level| on && level.heard.is_some_and(|when| when.elapsed() < Duration::from_secs(1)));
+        let latest = *live.lock().unwrap();
+        let real = Some(latest).filter(|level| on && level.heard.is_some_and(|when| when.elapsed() < Duration::from_secs(1)));
+        let view = if on { further.load(Ordering::Relaxed) } else { -1 };
+        scope_wanted.store(match view { 4 => vu::PAIRS, 11 => vu::SWEEP_PAIRS, _ => 0 }, Ordering::Relaxed);
+        // Where the song is, for the tape deck and the chart: the player's last word and the
+        // time since, as the loudness curve above is read.
+        let (tape_at, tape_long, tape_runs) = if demo && now.track.is_empty() {
+            // Development only (FACEPLATE_VU_DEMO with no song): a made-up place in a made-up song.
+            (226.0 + started.elapsed().as_secs_f64(), 254.0, true)
+        } else {
+            let at = (now.position_ms + if now.playing { now.at.elapsed().as_millis() as i64 } else { 0 }).max(0) as f64 / 1000.0;
+            let long = now.duration_ms as f64 / 1000.0;
+            (if long > 0.0 { at.min(long) } else { at }, long, now.playing)
+        };
+        let tape_said = tape_at;
+        // ---- The stereo scope: a new figure for each new block, the last few lingering.
+        let mut scope_drawn: Option<[String; 4]> = None;
+        if view == 4 {
+            let fresh = real.and_then(|_| {
+                let scope = scope.lock().unwrap();
+                let new = scope.block != scope_block && scope.taken.is_some_and(|when| when.elapsed() < SCOPE_LINGER) && !scope.pairs.is_empty();
+                new.then(|| {
+                    scope_block = scope.block;
+                    [scope_figure(&scope.pairs), scope_trace(&scope.pairs, 0), scope_trace(&scope.pairs, 1)]
+                })
+            });
+            let before = scope_trail.len();
+            scope_trail.retain(|(when, _)| when.elapsed() < SCOPE_LINGER);
+            if real.is_none() {
+                // Nothing heard: no figure, no afterglow, level lines at the sides. Sent once.
+                scope_trail.clear();
+                scope_now.clear();
+                if !scope_resting {
+                    scope_resting = true;
+                    scope_drawn = Some([String::new(), String::new(), scope_rest(), scope_rest()]);
+                }
+            } else if let Some([figure, left, right]) = fresh {
+                scope_resting = false;
+                if !scope_now.is_empty() {
+                    scope_trail.push_front((Instant::now(), std::mem::take(&mut scope_now)));
+                    scope_trail.truncate(SCOPE_TRAIL);
+                }
+                scope_now = figure;
+                let trail = scope_trail.iter().map(|(_, figure)| figure.as_str()).collect::<String>();
+                scope_drawn = Some([scope_now.clone(), trail, left, right]);
+            } else if scope_trail.len() != before {
+                // No new block this time round, but an old figure has faded.
+                let trail = scope_trail.iter().map(|(_, figure)| figure.as_str()).collect::<String>();
+                scope_drawn = Some([scope_now.clone(), trail, String::new(), String::new()]);
+            }
+        } else if !scope_trail.is_empty() || !scope_now.is_empty() || scope_resting {
+            // Away from the scope: it starts clean next time.
+            scope_trail.clear();
+            scope_now.clear();
+            scope_resting = false;
+        }
+        // ---- The waterfall: a row every tenth of a second by its own clock.
+        let mut falls_drawn: Option<Vec<String>> = None;
+        if on {
+            // Another listening (the recorder started again, or the sound goes out another way),
+            // or the music plays and the recorder has gone quiet altogether: the rows are of no use.
+            let lost = now.playing && !latest.arrived.is_some_and(|when| when.elapsed() < Duration::from_secs(4));
+            let mut changed = false;
+            if latest.session != falls_session || lost {
+                falls_session = latest.session;
+                changed = falls.clear();
+            }
+            if view == 6 {
+                changed |= falls.tick(Instant::now(), real.map(|level| level.bars));
+            }
+            if changed {
+                // Oldest first, as they are drawn; the places with no row yet are empty.
+                let mut traces = vec![String::new(); vu::Waterfall::ROWS - falls.rows().len()];
+                traces.extend(falls.rows().enumerate().rev().map(|(age, row)| fall_trace(row, age)));
+                falls_drawn = Some(traces);
+            }
+        }
         for (side, (needle, wander)) in needles.iter_mut().enumerate() {
             dice = dice.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
             let roll = (dice >> 8) as f32 / (1u32 << 24) as f32 * 2.0 - 1.0;
             *wander += (roll - *wander) * 0.12;
             let own = match real {
                 Some(level) => vu::needle(if side == 0 { level.left } else { level.right }),
+                // The further views show the sound itself or nothing.
+                None if view >= PLAIN_VIEWS => 0.0,
                 None if moving => reading + *wander * (0.05 + 0.12 * reading),
                 None => reading,
             };
@@ -1826,23 +2536,244 @@ fn meter_worker(config: Config, ui: Weak<AppWindow>, music: attractor::Shared) {
                 *peak = (*peak - 0.025).max(0.0);
             }
         }
+        // ---- The later instruments: only the one on the glass is worked out and sent.
+        let passed = staged_at.elapsed().as_secs_f32();
+        staged_at = Instant::now();
+        let mut staged: [Option<Staged>; 2] = [matrix_first.take().map(Staged::Matrix), None];
+        if view != staged_view || latest.session != staged_session {
+            // Another instrument, the gallery, or another listening: what was held is of no use.
+            if view != staged_view {
+                staged[0] = match staged_view {
+                    7 => Some(Staged::Tubes([0.0; vu::BARS], [0.0; vu::BARS])),
+                    8 => Some(Staged::Eye([vu::eye_half_gap(0.0); 2])),
+                    10 => Some(Staged::Pointers([0.0; vu::BARS])),
+                    11 => Some(Staged::Sweeps(None)),
+                    13 => Some(Staged::Matrix(matrix.rest())),
+                    14 => Some(Staged::Chart(0.0, 0, Default::default(), None)),
+                    _ => staged[0].take(),
+                };
+                pointers.reset();
+                // The tape deck and the liquid light hold nothing of the sound: they are
+                // only made to draw themselves afresh when they come back.
+                (reels_sent, liquid_drawn) = (None, None);
+            }
+            tube_peaks = [0.0; vu::BARS];
+            matrix.reset();
+            sweeps.reset();
+            chart.clear();
+            (chart_block, chart_sent) = (None, None);
+            (staged_view, staged_session) = (view, latest.session);
+        }
+        // Another song, or another place in this one than playing on would have reached.
+        // The player's word is too rough to turn a reel by, so they keep a clock of their own.
+        let (mut tape_at, mut moved) = vu::steady(tape_before.1, tape_at, passed as f64, tape_runs);
+        if tape_before.0 != now.track {
+            tape_before.0 = now.track.clone();
+            // The next song is written straight on after the last: the paper is not changed.
+            (tape_at, moved) = (tape_said, false);
+        }
+        if tape_long > 0.0 {
+            tape_at = tape_at.min(tape_long);
+        }
+        tape_before.1 = tape_at;
+        match view {
+            7 => {
+                // The glow follows the bars; a tube under a hundredth is dark anyway.
+                let glow = bars.map(|bar| if bar < 0.004 { 0.0 } else { bar });
+                for (peak, level) in tube_peaks.iter_mut().zip(glow) {
+                    *peak = level.max(*peak - TUBE_PEAK_FALL * passed);
+                }
+                staged[1] = Some(Staged::Tubes(glow, tube_peaks));
+            }
+            // The eyes close as the needles rise; with no sound the needles rest and the eyes are open.
+            8 => staged[1] = Some(Staged::Eye([vu::eye_half_gap(needles[0].0), vu::eye_half_gap(needles[1].0)])),
+            10 => {
+                // The pointers' own weight is all the smoothing they get.
+                pointers.advance(passed, &real.map_or([0.0; vu::BARS], |level| level.bars));
+                staged[1] = Some(Staged::Pointers(pointers.shown()));
+            }
+            13 => staged[1] = matrix.step(passed, &bars).map(Staged::Matrix),
+            9 => {
+                // The deck follows the player whether or not the sound can be heard; with no
+                // song at all it stands with a full reel of tape. Its small meter is the needles.
+                let (at, long) = if now.track.is_empty() && !demo { (0.0, 1.0) } else { (tape_at, tape_long) };
+                let shown = (vu::reels(at, long), vu::counter(at), tape_runs);
+                if reels_sent != Some(shown) {
+                    reels_sent = Some(shown);
+                    staged[1] = Some(Staged::Reels(shown.0, shown.1, shown.2));
+                }
+            }
+            11 => {
+                if sweeps.due(passed) {
+                    // The latest block of sound, each channel from its own rising edge; with
+                    // none heard, or none lately, the level line.
+                    let fresh = real.and_then(|_| {
+                        let scope = scope.lock().unwrap();
+                        let lately = scope.taken.is_some_and(|when| when.elapsed() < SCOPE_LINGER);
+                        lately.then(|| [0, 1].map(|side| vu::sweep(&scope.pairs, side, SCOPE_TRIM, SCOPE_LOCK))).filter(|pair| pair.iter().all(|sweep| sweep.is_some()))
+                    });
+                    let lines = fresh.as_ref().map_or([None, None], |pair| [pair[0].as_deref(), pair[1].as_deref()]);
+                    if sweeps.push(lines) {
+                        let mut pixels = Pixels::new(vu::Persistence::SIZE.0 as u32, vu::Persistence::SIZE.1 as u32);
+                        sweeps.render(pixels.make_mut_bytes());
+                        staged[1] = Some(Staged::Sweeps(Some(pixels)));
+                    }
+                }
+            }
+            12 => {
+                // The drops drift only while sound is heard, and swell with the bars; when
+                // the bars have sunk and nothing moves, the last picture stays.
+                if real.is_some() {
+                    liquid_time += passed;
+                }
+                let still = real.is_none() && liquid_drawn.is_some_and(|(_, drawn)| drawn.iter().zip(&bars).all(|(drawn, bar)| (drawn - bar).abs() < 0.002));
+                if !still && !liquid_drawn.is_some_and(|(when, _)| when.elapsed() < LIQUID_EVERY) {
+                    let mut pixels = Pixels::new(vu::LIQUID_SIZE.0 as u32, vu::LIQUID_SIZE.1 as u32);
+                    liquid.render(liquid_time, &bars, pixels.make_mut_bytes());
+                    liquid_drawn = Some((Instant::now(), bars));
+                    staged[1] = Some(Staged::Liquid(pixels));
+                }
+            }
+            14 => {
+                // What is on the paper is one unbroken stretch of playing, from song to song;
+                // a move within a song breaks it, and with the song playing but the recorder
+                // gone quiet it is of no use either.
+                let alive = latest.arrived.is_some_and(|when| when.elapsed() < Duration::from_secs(1));
+                let lost = tape_runs && !latest.arrived.is_some_and(|when| when.elapsed() < Duration::from_secs(4));
+                if moved || lost {
+                    chart.clear();
+                }
+                // The paper is fed while the song plays and the sound arrives; paused, it stands.
+                if tape_runs && alive {
+                    chart.feed(passed as f64);
+                    if latest.arrived != chart_block {
+                        chart_block = latest.arrived;
+                        chart.mark(latest.raw.map(vu::chart_db));
+                    }
+                }
+                let shown = (chart.fed(), chart.latest());
+                if chart_sent != Some(shown) {
+                    chart_sent = Some(shown);
+                    let ([left, left_pooled], [right, right_pooled]) = (chart_ink(&chart, 0), chart_ink(&chart, 1));
+                    let roll = (32.0 * (chart.fed() / (std::f64::consts::TAU * CHART_ROLLER)).fract()) as i32;
+                    staged[1] = Some(Staged::Chart((chart.fed() % CHART_TILE) as f32, roll, [left, left_pooled, right, right_pooled], shown.1));
+                }
+            }
+            _ => {}
+        }
         let tops = peaks.map(|(peak, _)| peak);
         let (showing, left, right, heard) = (showing.clone(), needles[0].0, needles[1].0, real.is_some());
+        let further = further.clone();
         let (left_peak, right_peak) = (needle_peaks[0].0, needle_peaks[1].0);
         let sent = ui.upgrade_in_event_loop(move |ui| {
-            // Only the large cover has the bars.
-            if (ui.get_art_full() || ui.get_vu_open()) && (heard || ui.get_spectrum_live()) {
+            let studio = ui.global::<Theme>().get_studio();
+            let shown = view_shown(ui.get_vu_view(), studio);
+            // Blue Dial Studio's Visualizers card, and whether its gallery covers the instrument.
+            let card = studio && ui.get_page() == 0 && ui.get_vu_open();
+            let gallery = card && ui.get_vis_gallery();
+            // The bars are for the large cover and the meters card; in Studio, only for the
+            // instruments made of them (the LED spectrum and the colour organ), and not
+            // while the gallery is over them.
+            let bars_wanted = ui.get_art_full() || if studio { card && !gallery && matches!(shown, 2 | 5) } else { ui.get_vu_open() };
+            if bars_wanted && (heard || ui.get_spectrum_live()) {
                 let (model, held) = (ui.get_spectrum(), ui.get_spectrum_peaks());
                 for (bar, shown) in bars.iter().enumerate() {
                     model.set_row_data(bar, *shown);
                     held.set_row_data(bar, tops[bar]);
                 }
             }
+            // The colour organ's rings follow the bars down to dark when the sound stops.
+            if view == 5 && !heard && !gallery {
+                let model = ui.get_spectrum();
+                for (bar, shown) in bars.iter().enumerate() {
+                    let shown = if *shown < 0.004 { 0.0 } else { *shown };
+                    if model.row_data(bar).is_some_and(|was| (was - shown).abs() > 0.0005) {
+                        model.set_row_data(bar, shown);
+                    }
+                }
+            }
             ui.set_spectrum_live(heard);
             // The large cover shows the meters in every theme.
             let visible = (ui.get_page() == 6 || ui.get_page() == 0 && (ui.global::<Theme>().get_meters() || ui.get_art_full() || ui.get_vu_open())) && !ui.get_idle();
             showing.store(visible, Ordering::Relaxed);
-            if visible {
+            // The scope's samples and the waterfall's rows are only asked for while their
+            // instrument is the one on the glass.
+            further.store(if visible && card && !gallery && shown >= PLAIN_VIEWS { shown } else { -1 }, Ordering::Relaxed);
+            if let Some([figure, trail, left, right]) = scope_drawn {
+                ui.set_scope_figure(figure.into());
+                ui.set_scope_trail(trail.into());
+                // Empty: the side traces stay as they were.
+                if !left.is_empty() {
+                    ui.set_scope_left(left.into());
+                    ui.set_scope_right(right.into());
+                }
+            }
+            for staged in staged.into_iter().flatten() {
+                // Only what has moved is written.
+                let place = |model: ModelRc<f32>, values: &[f32]| {
+                    for (row, value) in values.iter().enumerate() {
+                        if model.row_data(row).is_some_and(|was| (was - value).abs() > 0.0005 || (*value == 0.0 && was != 0.0)) {
+                            model.set_row_data(row, *value);
+                        }
+                    }
+                };
+                match staged {
+                    Staged::Tubes(levels, peaks) => {
+                        place(ui.get_tube_levels(), &levels);
+                        place(ui.get_tube_peaks(), &peaks);
+                    }
+                    Staged::Eye([left, right]) => {
+                        ui.set_eye_left(left);
+                        ui.set_eye_right(right);
+                    }
+                    Staged::Pointers(places) => place(ui.get_pointer_places(), &places),
+                    Staged::Matrix(pixels) => ui.set_matrix_cells(Image::from_rgba8_premultiplied(pixels)),
+                    Staged::Reels(sides, digits, running) => {
+                        let (model, wheels) = (ui.get_reels(), ui.get_reel_digits());
+                        for (row, side) in sides.into_iter().enumerate() {
+                            let side = reel_side(side);
+                            if model.row_data(row).is_some_and(|was| was != side) {
+                                model.set_row_data(row, side);
+                            }
+                        }
+                        for (row, digit) in digits.into_iter().enumerate() {
+                            if wheels.row_data(row).is_some_and(|was| was != digit) {
+                                wheels.set_row_data(row, digit);
+                            }
+                        }
+                        ui.set_reel_running(running);
+                    }
+                    Staged::Sweeps(pixels) => ui.set_sweep_light(pixels.map(Image::from_rgba8_premultiplied).unwrap_or_default()),
+                    Staged::Liquid(pixels) => ui.set_liquid_field(Image::from_rgba8(pixels)),
+                    Staged::Chart(shift, roll, ink, levels) => {
+                        ui.set_chart_shift(shift);
+                        ui.set_chart_roll(roll);
+                        let (lines, pens) = (ui.get_chart_ink(), ui.get_chart_pens());
+                        for (row, path) in ink.into_iter().enumerate() {
+                            if lines.row_data(row).is_some_and(|was| was.as_str() != path) {
+                                lines.set_row_data(row, path.into());
+                            }
+                        }
+                        for side in 0..2 {
+                            let pen = chart_pen(side, levels);
+                            if pens.row_data(side).is_some_and(|was| was != pen) {
+                                pens.set_row_data(side, pen);
+                            }
+                        }
+                    }
+                }
+            }
+            if let Some(traces) = falls_drawn {
+                let model = ui.get_fall_traces();
+                for (place, trace) in traces.into_iter().enumerate() {
+                    if model.row_data(place).is_some_and(|was| was.as_str() != trace) {
+                        model.set_row_data(place, trace.into());
+                    }
+                }
+            }
+            // Under the gallery nothing that moves is drawn. (The recorder is left running:
+            // stopping it would start a new listening and empty the waterfall.)
+            if visible && !gallery {
                 ui.set_vu_left(left);
                 ui.set_vu_right(right);
                 ui.set_vu_left_peak(left_peak);
@@ -1899,16 +2830,29 @@ fn local_setting_file(key: &str) -> std::path::PathBuf {
     std::path::Path::new(&home).join(".config/faceplate").join(key)
 }
 
+/// Blue Dial Studio's place in the list of themes.
+const STUDIO_THEME: usize = 8;
+
+/// Blue Dial has one look. The earlier themes are still here but are neither offered
+/// in Settings nor applied, unless FACEPLATE_THEMES is set (for development). A theme
+/// saved before this is left in its file.
+fn themes_offered() -> bool {
+    std::env::var_os("FACEPLATE_THEMES").is_some()
+}
+
 /// Which choice is in force for one of this app's own settings: its place in the list.
 fn local_choice(key: &str) -> usize {
+    if key == THEME_KEY && !themes_offered() {
+        return STUDIO_THEME;
+    }
     let saved = std::fs::read_to_string(local_setting_file(key)).unwrap_or_default();
     local_setting(key)
         .and_then(|(_, _, choices)| choices.iter().position(|(value, _, _)| *value == saved.trim()))
         // Until one is chosen: the first on the list, except that the screensaver starts as
-        // Flying Tapesters and the theme as Blue Dial Real.
+        // Flying Tapesters and the theme as Blue Dial Studio.
         .unwrap_or(match key {
             SAVER_KEY => 2,
-            THEME_KEY => 7,
+            THEME_KEY => STUDIO_THEME,
             _ => 0,
         })
 }
@@ -1969,19 +2913,16 @@ fn move_card(cards: &mut [(i32, bool)], card: i32, way: i32) {
 }
 
 /// The cards that are on, by short name, for the Settings row.
-fn cards_summary(cards: &[(i32, bool)]) -> String {
-    let names: Vec<&str> = cards
-        .iter()
-        .filter(|(_, on)| *on)
-        .filter_map(|(id, _)| CARDS.iter().find(|card| card.0 == *id).map(|card| card.2))
-        .collect();
+fn cards_summary(cards: &[(i32, bool)], studio: bool) -> String {
+    let names: Vec<&str> = cards.iter().filter(|(_, on)| *on).filter_map(|(id, _)| card_words(*id, studio).map(|words| words.1)).collect();
     if names.is_empty() { "Now Playing only".into() } else { names.join(", ") }
 }
 
 fn show_cards(ui: &AppWindow, cards: &[(i32, bool)]) {
+    let studio = ui.global::<Theme>().get_studio();
     let rows: Vec<CardRow> = cards
         .iter()
-        .filter_map(|(id, on)| CARDS.iter().find(|card| card.0 == *id).map(|card| CardRow { id: *id, label: card.1.into(), detail: card.3.into(), on: *on }))
+        .filter_map(|(id, on)| card_words(*id, studio).map(|(label, _, detail)| CardRow { id: *id, label: label.into(), detail: detail.into(), on: *on }))
         .collect();
     ui.set_cards(ModelRc::new(VecModel::from(rows)));
     // Now Playing leads the loop; the cards that are on follow in their order.
@@ -2032,13 +2973,16 @@ fn show_local_settings(ui: &AppWindow) {
     };
     let mut rows = vec![row(PLEXAMP_KEY, "Plexamp settings", "You probably won\u{2019}t need to change these", String::new())];
     for (key, label, choices) in LOCAL_SETTINGS {
+        if *key == THEME_KEY && !themes_offered() {
+            continue;
+        }
         let mut value = choices[local_choice(key)].1.to_string();
         if *key == SAVER_KEY {
             value = if saver_on() { format!("{value}, after {} min", saver_minutes()) } else { "Off".into() };
         }
         rows.push(row(key, label, "", value));
     }
-    rows.push(row(CARDS_KEY, "Cards", "", cards_summary(&saved_cards())));
+    rows.push(row(CARDS_KEY, "Cards", "", cards_summary(&saved_cards(), ui.global::<Theme>().get_studio())));
     rows.push(row(BLUETOOTH_KEY, "Bluetooth", "", ui.get_bt_summary().to_string()));
     rows.push(row("account", "Plex account", "", ui.get_account_summary().to_string()));
     // These live on cards; the rows keep them in reach when their cards are switched off.
@@ -2149,6 +3093,49 @@ fn dump_attractors(folder: &str) {
 }
 
 /// Scripted taps and window snapshots, used to check the UI without a person.
+/// The total over a list of tags, named after the list: 54 of "Record Labels" are
+/// "54 labels", one of "Album Genres" is "1 genre", and folders are folders.
+fn tag_total(count: usize, name: &str, folders: bool) -> String {
+    let lower = name.to_lowercase();
+    let mut noun = if folders { "folders" } else { lower.split_whitespace().last().unwrap_or("entries") };
+    if count == 1 {
+        noun = noun.strip_suffix('s').unwrap_or(noun);
+    }
+    let digits = count.to_string();
+    let mut number = String::new();
+    for (place, digit) in digits.chars().enumerate() {
+        if place > 0 && (digits.len() - place) % 3 == 0 {
+            number.push(',');
+        }
+        number.push(digit);
+    }
+    format!("{number} {noun}")
+}
+
+/// A name too long for its place, with its middle left out so that the end stays
+/// readable. `share` is how much of the name there is room for, 0 to 1. Most of what
+/// is kept comes from the end, and the whole of a path's last part where that fits.
+fn middle(name: &str, share: f32) -> String {
+    let letters: Vec<char> = name.chars().collect();
+    // Two letters' room goes to the mark and to letters wider than most. With room
+    // for all of it, or for too little to be worth cutting, the name is left alone.
+    let keep = (letters.len() as f32 * share.clamp(0.0, 1.0)).floor() as usize;
+    let keep = keep.saturating_sub(2);
+    if !(share < 1.0) || keep < 6 {
+        return name.to_string();
+    }
+    let mut tail = keep - 1 - keep / 4;
+    if let Some(slash) = letters.iter().rposition(|&c| c == '/') {
+        let last = letters.len() - slash;
+        if last > tail && last + 4 <= keep {
+            tail = last;
+        }
+    }
+    let head: String = letters[..keep - 1 - tail].iter().collect();
+    let tail: String = letters[letters.len() - tail..].iter().collect();
+    format!("{}…{}", head.trim_end(), tail.trim_start())
+}
+
 fn development_hooks(ui: &AppWindow) {
     if let Ok(script) = std::env::var("FACEPLATE_TAPS") {
         for step in script.split(';').filter(|s| !s.trim().is_empty()) {
@@ -2590,6 +3577,7 @@ fn track_row(track: plexamp::Track) -> TrackRow {
         item_id: track.item_id.into(),
         rating: track.rating,
         number: if track.index > 0 { track.index.to_string().into() } else { "".into() },
+        added: false,
     }
 }
 
@@ -2655,11 +3643,16 @@ fn show_queue(client: &mut Client, queue_id: &str, current: &str, ui: &Weak<AppW
         }
     };
     let (shuffled, can_shuffle, items) = (queue.shuffled, queue.can_shuffle, queue.tracks);
+    // A station of the server's cannot be shuffled; one made here is known by its queue.
+    let station = !items.is_empty() && (!can_shuffle || plexamp::made_station(queue_id));
     let current_index = items.iter().position(|item| item.item_id == current).map(|i| i as i32).unwrap_or(-1);
     let _ = ui.upgrade_in_event_loop(move |ui| {
         ui.set_shuffle(shuffled);
         ui.set_can_shuffle(can_shuffle);
-        ui.set_queue(track_rows(items));
+        ui.set_queue_station(station);
+        // The queue's own rows say which of them Endless queue added.
+        let rows: Vec<TrackRow> = items.into_iter().map(|item| TrackRow { added: endless::added(&item.rating_key), ..track_row(item) }).collect();
+        ui.set_queue(ModelRc::new(VecModel::from(rows)));
         ui.set_queue_current(current_index);
         ui.set_queue_status(status.into());
     });
@@ -2765,7 +3758,12 @@ fn library_worker(config: Config, inbox: Receiver<LibraryRequest>, ui: Weak<AppW
                         ("Plays today".into(), grouped(library.plays_today as i64)),
                         ("Plays in the last 7 days".into(), grouped(library.recent_plays as i64)),
                     ]));
-                    let counted = |list: Vec<(String, i64)>| list.into_iter().map(|(name, plays)| (name, grouped(plays))).collect();
+                    // Blue Dial Studio is given each part of an entry by itself; the others one line and the count.
+                    let played = |list: &[plexamp::Played]| ModelRc::new(VecModel::from(list.iter().map(|entry| played_row(entry, now)).collect::<Vec<_>>()));
+                    ui.set_stats_played_tracks(played(&library.top_tracks));
+                    ui.set_stats_played_artists(played(&library.top_artists));
+                    ui.set_stats_played_albums(played(&library.top_albums));
+                    let counted = |list: Vec<plexamp::Played>| list.into_iter().map(|entry| (entry.label(), grouped(entry.plays))).collect();
                     ui.set_stats_top(rows(counted(library.top_tracks)));
                     ui.set_stats_top_artists(rows(counted(library.top_artists)));
                     ui.set_stats_top_albums(rows(counted(library.top_albums)));
@@ -2899,6 +3897,230 @@ mod tests {
     use super::*;
 
     #[test]
+    fn a_list_of_tags_is_totalled_in_its_own_words() {
+        assert_eq!(tag_total(54, "Record Labels", false), "54 labels");
+        assert_eq!(tag_total(1, "Album Genres", false), "1 genre");
+        assert_eq!(tag_total(1234, "Styles", false), "1,234 styles");
+        assert_eq!(tag_total(12, "Music", true), "12 folders");
+        assert_eq!(tag_total(1, "Music", true), "1 folder");
+        assert_eq!(tag_total(3, "", false), "3 entries");
+    }
+
+    #[test]
+    fn a_long_folder_name_loses_its_middle_and_keeps_its_end() {
+        // Room for all of it, or for too little to be worth cutting: left alone.
+        assert_eq!(middle("Blue Note", 1.0), "Blue Note");
+        assert_eq!(middle("Blue Note", 0.5), "Blue Note");
+        // 41 letters with room for half: 18 kept at most, three in four of them from the end.
+        let name = "The Complete Recordings 1957 (Remastered)";
+        let short = middle(name, 0.5);
+        assert_eq!(short, "The…(Remastered)");
+        assert!(short.chars().count() <= 18);
+        // A path is cut the same way, which keeps its last part.
+        let path = "Music / Various Artists / Compilations and Samplers / Kind of Blue";
+        assert_eq!(middle(path, 0.5), "Music /…Samplers / Kind of Blue");
+        assert_eq!(middle(path, 0.2), "Mu…of Blue");
+        // A last part longer than the usual share of the end is kept whole where it fits.
+        assert_eq!(middle("Music / Jazz / Kind of Blue (Legacy Edition)", 0.9), "Music…/ Kind of Blue (Legacy Edition)");
+        // Letters of more than one byte are counted as letters.
+        assert_eq!(middle("Ólafur Arnalds – Íslenzk tónlist og fleira gott", 0.5), "Ólafu…og fleira gott");
+        // A share out of range is no room at all, or all of it.
+        assert_eq!(middle(name, -1.0), name);
+        assert_eq!(middle(name, 7.0), name);
+    }
+
+    #[test]
+    fn the_saved_meter_view_is_checked_and_each_theme_shows_one_it_has() {
+        // 0 to 14 can be saved and are kept as they are; anything else is the usual one.
+        for view in 0..15 {
+            assert_eq!(saved_view(&format!("{view}\n")), view);
+        }
+        for bad in ["15", "-1", "-7", "42", "", "two", "1.5", "0x2", "6 7", "\u{0}\u{1}"] {
+            assert_eq!(saved_view(bad), 1, "{bad:?}");
+        }
+        // The other themes have 0 to 2 and show the large needles for an instrument of Studio's.
+        for view in -3..20 {
+            assert_eq!(view_shown(view, false), if (0..3).contains(&view) { view } else { 1 }, "{view}");
+        }
+        // Blue Dial Studio has no mixed view: 0 shows Classic VU. 1 to 6 mean what they did.
+        assert_eq!(view_shown(saved_view("0"), true), 1);
+        assert_eq!(view_shown(saved_view("0"), false), 0);
+        for view in [1, 2, 6] {
+            assert_eq!(view_shown(saved_view(&view.to_string()), true), view);
+        }
+        assert_eq!((view_shown(1, false), view_shown(2, false), view_shown(6, false)), (1, 2, 1));
+        // An instrument is shown once it is ready; until then Classic VU, and the saved choice stays.
+        for view in [7, 14] {
+            assert_eq!(saved_view(&view.to_string()), view);
+            assert_eq!(view_shown(view, true), if view_ready(view) { view } else { 1 });
+            assert_eq!(view_shown(view, false), 1);
+        }
+        // Out of range, negative and unreadable: Classic VU in Studio, the needles elsewhere.
+        for bad in ["15", "-1", "-2147483648", "99999999999999999999", "", "junk", "\u{fffd}"] {
+            assert_eq!((view_shown(saved_view(bad), true), view_shown(saved_view(bad), false)), (1, 1), "{bad:?}");
+        }
+        assert_eq!((view_shown(15, true), view_shown(-1, true), view_shown(-1, false)), (1, 1, 1));
+    }
+
+    #[test]
+    fn the_catalog_has_fourteen_instruments_in_their_families() {
+        let mut ids: Vec<i32> = INSTRUMENTS.iter().map(|instrument| instrument.id).collect();
+        ids.sort_unstable();
+        assert_eq!(ids, (1..=14).collect::<Vec<_>>());
+        assert!(instrument(0).is_none() && instrument(15).is_none());
+        // The gallery's order within each family.
+        let family = |family: i32| {
+            let mut members: Vec<&Instrument> = INSTRUMENTS.iter().filter(|instrument| instrument.family == family).collect();
+            members.sort_by_key(|instrument| instrument.turn);
+            members.iter().map(|instrument| instrument.id).collect::<Vec<_>>()
+        };
+        assert_eq!(family(0), [1, 3, 10]);
+        assert_eq!(family(1), [2, 7, 6, 13]);
+        assert_eq!(family(2), [4, 11, 8]);
+        assert_eq!(family(3), [5, 12]);
+        assert_eq!(family(4), [9, 14]);
+        assert!(family(FAVORITES_FAMILY).is_empty());
+        // The six that were there before the gallery are ready and keep their numbers.
+        for (id, name) in [(1, "Classic VU"), (2, "LED Spectrum"), (3, "Amber VU"), (4, "Stereo Scope"), (5, "Color Organ"), (6, "Spectrum Waterfall")] {
+            assert!(view_ready(id));
+            assert_eq!(instrument(id).unwrap().name, name);
+        }
+        // The UI's rows: row n is instrument n, row 0 is none, and places count ready ones only.
+        let rows = catalog_rows(&[3]);
+        assert_eq!(rows.len(), 15);
+        assert!(!rows[0].ready && rows[0].family == -1);
+        assert!(rows.iter().enumerate().all(|(row, entry)| entry.id == row as i32));
+        assert!(rows[3].favorite && !rows[1].favorite);
+        for entry in rows.iter().filter(|entry| entry.ready) {
+            let before = INSTRUMENTS.iter().filter(|other| other.ready && other.family == entry.family && other.turn < instrument(entry.id).unwrap().turn).count();
+            assert_eq!(entry.place, before as i32);
+        }
+        // A family with nothing ready is left out; Favorites is there even when empty.
+        let families = family_rows(&[]);
+        assert_eq!(families.len(), 6);
+        for entry in &families {
+            let ready = INSTRUMENTS.iter().filter(|instrument| instrument.ready && instrument.family == entry.id).count() as i32;
+            assert_eq!(entry.shown, ready > 0 || entry.id == FAVORITES_FAMILY, "{}", entry.name);
+            assert_eq!(entry.count, ready);
+        }
+        let shown: Vec<i32> = families.iter().filter(|entry| entry.shown).map(|entry| entry.slot).collect();
+        assert_eq!(shown, (0..shown.len() as i32).collect::<Vec<_>>());
+        assert_eq!(family_rows(&[5, 1]).last().map(|entry| (entry.count, entry.shown)), Some((2, true)));
+    }
+
+    #[test]
+    fn favorites_are_kept_in_the_order_starred_without_repeats_or_strangers() {
+        assert_eq!(parse_favorites(""), Vec::<i32>::new());
+        assert_eq!(parse_favorites("5,1,3\n"), [5, 1, 3]);
+        // Twice is once, where it first stood; 0, 15, negatives and rubbish are dropped.
+        assert_eq!(parse_favorites("5,1,5,0,3,15,-2,x,1, 6 ,,2.5"), [5, 1, 3, 6]);
+        assert_eq!(parse_favorites("nonsense"), Vec::<i32>::new());
+        assert_eq!(parse_favorites(&favorites_text(&[6, 2, 14])), [6, 2, 14]);
+        assert_eq!(favorites_text(&[]), "");
+        // Starring adds at the end; starring again takes it out and leaves the rest in order.
+        let mut favorites = vec![];
+        assert!(toggle_favorite(&mut favorites, 4));
+        assert!(toggle_favorite(&mut favorites, 2));
+        assert!(toggle_favorite(&mut favorites, 6));
+        assert_eq!(favorites, [4, 2, 6]);
+        assert!(toggle_favorite(&mut favorites, 2));
+        assert_eq!(favorites, [4, 6]);
+        assert!(toggle_favorite(&mut favorites, 2));
+        assert_eq!(favorites, [4, 6, 2]);
+        // No such instrument: nothing changes.
+        assert!(!toggle_favorite(&mut favorites, 0) && !toggle_favorite(&mut favorites, 15) && !toggle_favorite(&mut favorites, -1));
+        assert_eq!(favorites, [4, 6, 2]);
+        // Only those that can be shown are offered.
+        let ready = ready_favorites(&[14, 3, 7, 1]);
+        assert_eq!(ready, [14, 3, 7, 1].into_iter().filter(|id| view_ready(*id)).collect::<Vec<_>>());
+        assert!(ready.contains(&3) && ready.contains(&1));
+    }
+
+    #[test]
+    fn a_tap_goes_round_the_ready_instruments_or_the_starred_ones() {
+        // The usual round: each ready instrument once, by number, then the first again.
+        let mut ready: Vec<i32> = INSTRUMENTS.iter().filter(|instrument| instrument.ready).map(|instrument| instrument.id).collect();
+        ready.sort_unstable();
+        let mut seen = vec![];
+        let mut view = 1;
+        for _ in 0..ready.len() {
+            seen.push(view);
+            view = next_view(view, &[], false);
+        }
+        assert_eq!(seen, ready);
+        assert_eq!(view, 1);
+        assert_eq!(next_view(1, &[], false), 2);
+        assert_eq!(next_view(*ready.last().unwrap(), &[], false), 1);
+        // Stars alone change nothing; nor does the flag with fewer than two starred.
+        assert_eq!(next_view(1, &[5, 3], false), 2);
+        assert_eq!(next_view(1, &[5], true), 2);
+        assert_eq!(next_view(5, &[5], true), 6);
+        assert_eq!(next_view(1, &[], true), 2);
+        // Chosen from Favorites: round the starred ones in the order starred.
+        assert_eq!(next_view(5, &[5, 1, 3], true), 1);
+        assert_eq!(next_view(1, &[5, 1, 3], true), 3);
+        assert_eq!(next_view(3, &[5, 1, 3], true), 5);
+        // The one showing has just lost its star: the first that is left.
+        assert_eq!(next_view(1, &[5, 3], true), 5);
+        assert_eq!(next_view(6, &[4, 2], true), 4);
+    }
+
+    #[test]
+    fn the_scope_draws_mono_upright_and_reversed_polarity_level() {
+        let wave: Vec<f32> = (0..vu::PAIRS).map(|i| 0.6 * (i as f32 * 0.05).sin()).collect();
+        let points = |path: &str| -> Vec<(f32, f32)> {
+            path.split(['M', 'L']).filter(|point| !point.is_empty()).map(|point| {
+                let (x, y) = point.trim().split_once(' ').unwrap();
+                (x.parse().unwrap(), y.parse().unwrap())
+            }).collect()
+        };
+        // The same in both channels: every point on the upright line through the centre, and the line has height.
+        let mono: Vec<[f32; 2]> = wave.iter().map(|s| [*s, *s]).collect();
+        let drawn = points(&scope_figure(&mono));
+        assert_eq!(drawn.len(), SCOPE_FIGURE);
+        assert!(drawn.iter().all(|(x, _)| *x == SCOPE_RADIUS));
+        assert!(drawn.iter().any(|(_, y)| *y < SCOPE_RADIUS - 50.0) && drawn.iter().any(|(_, y)| *y > SCOPE_RADIUS + 50.0));
+        // One the reverse of the other: every point on the level line.
+        let reversed: Vec<[f32; 2]> = wave.iter().map(|s| [*s, -*s]).collect();
+        let drawn = points(&scope_figure(&reversed));
+        assert!(drawn.iter().all(|(_, y)| *y == SCOPE_RADIUS));
+        assert!(drawn.iter().any(|(x, _)| *x < SCOPE_RADIUS - 50.0) && drawn.iter().any(|(x, _)| *x > SCOPE_RADIUS + 50.0));
+        // Left alone leans to the right-hand "L" mark, up; louder left is further out: balance is kept.
+        let (x, y) = scope_point(0.5, 0.0);
+        assert!(x > 0.0 && y < 0.0 && x == -y);
+        assert!(scope_point(0.5, 0.25).0 > 0.0 && scope_point(0.25, 0.5).0 < 0.0);
+        // One silent channel: its side trace is a level line, the other still moves and starts on a climb.
+        let one: Vec<[f32; 2]> = wave.iter().map(|s| [*s, 0.0]).collect();
+        let (left, right) = (points(&scope_trace(&one, 0)), points(&scope_trace(&one, 1)));
+        assert_eq!((left.len(), right.len()), (vu::TRACE, vu::TRACE));
+        assert!(right.iter().all(|(_, y)| *y == SCOPE_SWING));
+        assert!((left[0].1 - SCOPE_SWING).abs() < 2.0 && left[10].1 < left[0].1);
+        assert_eq!(left.last().unwrap().0, 223.5);
+        // Nothing to draw.
+        assert_eq!(scope_figure(&[]), "");
+        assert_eq!(points(&scope_trace(&[], 0)), [(0.0, 63.0), (224.0, 63.0)]);
+    }
+
+    #[test]
+    fn a_waterfall_row_recedes_with_age() {
+        let numbers = |path: &str| -> Vec<f32> { path.split(['M', 'C', 'L', ' ']).filter(|n| !n.is_empty()).map(|n| n.parse().unwrap()).collect() };
+        // Now: the full width on the front baseline, a flat row a level line.
+        let flat = numbers(&fall_trace(&[0.0; vu::BARS], 0));
+        assert_eq!((flat[0], flat[1]), (64.0, 343.0));
+        assert_eq!(flat[flat.len() - 2..], [816.0, 343.0]);
+        assert!(flat.iter().skip(1).step_by(2).all(|y| *y == 343.0));
+        assert_eq!(flat.len(), 2 + 6 * vu::BARS + 2);
+        // A full band stands 126 high over its own middle.
+        let mut row = [0.0; vu::BARS];
+        row[0] = 1.0;
+        let one = numbers(&fall_trace(&row, 0));
+        assert_eq!((one[6], one[7]), (64.0 + 23.5, 343.0 - 126.0));
+        // Five seconds ago: narrower, higher up the glass, lower.
+        let far = numbers(&fall_trace(&row, 50));
+        assert!((far[0] - 169.3).abs() < 0.11 && far[1] == 126.0 && (far[7] - 50.0).abs() < 0.11, "{far:?}");
+    }
+
+    #[test]
     fn backlight_starts_each_cycle_dim_and_changes_picture_between_cycles() {
         let mut lamp = Backlight::new(7);
         assert!(lamp.shown().1 < 0.001);
@@ -2986,6 +4208,13 @@ mod tests {
         assert_eq!(value("Format"), "FLAC \u{00B7} 16-bit / 44.1 kHz \u{00B7} 858 kbps");
         assert_eq!((value("Loudness"), value("Loudness range"), value("Leveling gain")), ("-16.2 LUFS".into(), "5.7 LU".into(), "-4.6 dB".into()));
         assert_eq!(track_stat_rows(&serde_json::json!({}), 0), vec![("Plays".to_string(), "First time through".to_string())]);
+        let entry = plexamp::Played { title: "Song".into(), artist: "Band".into(), album: "Record".into(), rating_key: "11".into(), duration_ms: 254_000, last_played: 1000, plays: 1234 };
+        let row = played_row(&entry, 1000 + 3 * 86_400);
+        assert_eq!((row.title.as_str(), row.artist.as_str(), row.album.as_str(), row.rating_key.as_str()), ("Song", "Band", "Record", "11"));
+        assert_eq!((row.length.as_str(), row.last.as_str(), row.plays.as_str()), ("4:14", "3 days ago", "1,234"));
+        // What the server did not say stays empty rather than reading as zero.
+        let row = played_row(&plexamp::Played { title: "Band".into(), plays: 7, ..Default::default() }, 5000);
+        assert_eq!((row.length.as_str(), row.last.as_str(), row.plays.as_str(), row.artist.as_str()), ("", "", "7", ""));
     }
 
     #[test]
@@ -3049,7 +4278,13 @@ mod tests {
 
     #[test]
     fn the_settings_row_names_the_cards_that_are_on() {
-        assert_eq!(cards_summary(&parse_cards("3:on,1:off,2:on")), "Meters, Jukebox, Equalizer, Stats");
-        assert_eq!(cards_summary(&parse_cards("1:off,2:off,3:off,4:off,5:off")), "Now Playing only");
+        assert_eq!(cards_summary(&parse_cards("3:on,1:off,2:on"), false), "Meters, Jukebox, Equalizer, Stats");
+        assert_eq!(cards_summary(&parse_cards("1:off,2:off,3:off,4:off,5:off"), false), "Now Playing only");
+        // Blue Dial Studio calls card 3 its Visualizers; the card, its place and its switch are the same.
+        assert_eq!(cards_summary(&parse_cards("3:on,1:off,2:on"), true), "Visualizers, Jukebox, Equalizer, Stats");
+        assert_eq!(card_words(3, true), Some(("Visualizers", "Visualizers", "Meters, scopes, light shows and favorites")));
+        assert_eq!(card_words(3, false).map(|words| words.0), Some("Meters"));
+        assert_eq!(card_words(4, true), card_words(4, false));
+        assert_eq!(card_words(9, true), None);
     }
 }

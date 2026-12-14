@@ -1,11 +1,13 @@
 //! Keeps the music going: when the queue is about to run out, songs that go
-//! with its last one are added to the end, so there is always something next.
+//! with the last one chosen by hand are added to the end, so there is always
+//! something next.
 //!
 //! Nothing is added to a station (which never ends on its own), while the
 //! queue is set to repeat, or when the setting is switched off. Songs are only
 //! ever added at the very end; nothing already queued is moved or removed.
 
 use std::collections::{HashSet, VecDeque};
+use std::sync::Mutex;
 use std::thread;
 use std::time::Duration;
 
@@ -20,6 +22,26 @@ const ADD: usize = 10;
 /// Songs added lately are not picked again until this many others have been.
 const REMEMBERED: usize = 150;
 const WINDOW: u32 = 80;
+/// Every so many times, more is found like the last song added here rather than the last chosen by hand.
+const OUTWARD_EVERY: usize = 4;
+
+/// The songs added here since the program started (the latest few hundred), for the
+/// queue to mark them and to say when one of them is playing.
+static ADDED: Mutex<VecDeque<String>> = Mutex::new(VecDeque::new());
+const MARKED: usize = 600;
+
+/// Whether this song was put in the queue here rather than by hand.
+pub fn added(rating_key: &str) -> bool {
+    ADDED.lock().unwrap().iter().any(|key| key == rating_key)
+}
+
+fn mark(keys: &[&str]) {
+    let mut added = ADDED.lock().unwrap();
+    added.extend(keys.iter().map(|key| key.to_string()));
+    while added.len() > MARKED {
+        added.pop_front();
+    }
+}
 
 /// The song to find more like, if the queue is about to run out: its last.
 fn seed<'a>(queue: &'a Queue, current_item: &str, repeat: i32) -> Option<&'a Track> {
@@ -29,6 +51,11 @@ fn seed<'a>(queue: &'a Queue, current_item: &str, repeat: i32) -> Option<&'a Tra
     }
     let place = queue.tracks.iter().position(|track| track.item_id == current_item)?;
     (queue.tracks.len() - place - 1 <= WHEN_LEFT).then(|| queue.tracks.last()).flatten()
+}
+
+/// The last song in the queue that was not added here.
+fn chosen_by_hand<'a>(queue: &'a Queue, lately: &VecDeque<String>) -> Option<&'a Track> {
+    queue.tracks.iter().rev().find(|track| !lately.contains(&track.rating_key))
 }
 
 /// The first few of `found` that are neither in the queue nor added lately.
@@ -45,6 +72,7 @@ fn pick(found: Vec<Track>, queue: &Queue, lately: &VecDeque<String>) -> Vec<Trac
 pub fn worker(config: Config, on: impl Fn() -> bool) {
     let mut client = Client::new(config);
     let mut lately: VecDeque<String> = VecDeque::new();
+    let mut turn = 0usize;
     loop {
         thread::sleep(EVERY);
         if !on() {
@@ -54,6 +82,11 @@ pub fn worker(config: Config, on: impl Fn() -> bool) {
         let (Some(queue_id), Some(current), Some(_)) = (&now.queue_id, &now.queue_item_id, &now.rating_key) else { continue };
         let Ok(queue) = client.queue(queue_id, WINDOW) else { continue };
         let Some(last) = seed(&queue, current, now.repeat) else { continue };
+        // More like the last song that was chosen by hand, most times, so the music stays
+        // near what was asked for; now and then more like the last one added here, which
+        // is the step outward. (After a restart nothing is known to have been added.)
+        turn += 1;
+        let last = if turn % OUTWARD_EVERY == 0 { last } else { chosen_by_hand(&queue, &lately).unwrap_or(last) };
         if last.artist_key.is_empty() {
             continue;
         }
@@ -75,6 +108,7 @@ pub fn worker(config: Config, on: impl Fn() -> bool) {
         let keys: Vec<&str> = chosen.iter().map(|track| track.rating_key.as_str()).collect();
         match client.enqueue_all(queue_id, &keys) {
             Ok(()) => {
+                mark(&keys);
                 lately.extend(keys.iter().map(|key| key.to_string()));
                 while lately.len() > REMEMBERED {
                     lately.pop_front();
@@ -109,6 +143,23 @@ mod tests {
         assert_eq!(seed(&three, "c", 2), None);
         assert_eq!(seed(&Queue { can_shuffle: false, ..three.clone() }, "c", 0), None);
         assert_eq!(seed(&three, "z", 0), None);
+    }
+
+    #[test]
+    fn the_last_song_chosen_by_hand_is_told_from_those_added_here() {
+        let playing = queue(&[("1", "a"), ("2", "b"), ("3", "c"), ("4", "d")]);
+        let added: VecDeque<String> = ["3".to_string(), "4".to_string()].into();
+        assert_eq!(chosen_by_hand(&playing, &added).map(|track| track.rating_key.as_str()), Some("2"));
+        assert_eq!(chosen_by_hand(&playing, &VecDeque::new()).map(|track| track.rating_key.as_str()), Some("4"));
+        let all: VecDeque<String> = ["1", "2", "3", "4"].map(String::from).into();
+        assert_eq!(chosen_by_hand(&playing, &all), None);
+    }
+
+    #[test]
+    fn songs_added_here_are_marked() {
+        assert!(!added("endless-test-1"));
+        mark(&["endless-test-1", "endless-test-2"]);
+        assert!(added("endless-test-1") && added("endless-test-2") && !added("endless-test-3"));
     }
 
     #[test]

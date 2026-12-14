@@ -1,21 +1,21 @@
 #!/usr/bin/env bash
 #
-# Faceplate installer for a Raspberry Pi running Raspberry Pi OS (64-bit,
+# Blue Dial installer for a Raspberry Pi running Raspberry Pi OS (64-bit,
 # Bookworm or later). Run it as your ordinary user, not as root; it asks for
 # sudo where it needs it.
 #
 # What it does, in order:
 #   1. installs the packages needed to build and run (apt)
-#   2. fetches Faceplate's source and puts its picture on the screen, for the
+#   2. fetches Blue Dial's source and puts its picture on the screen, for the
 #      rest of the install and for every start after it
 #   3. downloads headless Plexamp into ~/plexamp
 #   4. installs the version of Node.js that this Plexamp was built for, and
 #      sets Plexamp up as a service
-#   5. installs Rust if it is missing, then builds Faceplate
-#   6. installs Faceplate as a service that starts on the screen at boot
+#   5. installs Rust if it is missing, then builds Blue Dial
+#   6. installs Blue Dial as a service that starts on the screen at boot
 #
 # It is safe to run again: steps that are already done are skipped, and a
-# second run updates Faceplate to the latest code.
+# second run updates Blue Dial to the latest code.
 #
 # Read it before you run it. It changes system settings: it adds two services,
 # a narrow sudo rule, a boot picture, and (after asking) sets the Pi to boot
@@ -23,7 +23,7 @@
 
 set -euo pipefail
 
-REPO="${FACEPLATE_REPO:-https://github.com/TinkerTimberMaker/Faceplate.git}"
+REPO="${FACEPLATE_REPO:-https://github.com/TinkerTimberMaker/BlueDial.git}"
 SOURCE="${FACEPLATE_SOURCE:-$HOME/faceplate}"
 # Used only if the version Plexamp wants cannot be read from the download.
 NODE_FALLBACK=20
@@ -50,14 +50,14 @@ sudo -v || fail "sudo is needed."
 ME="$(id -un)"
 MY_ID="$(id -u)"
 
-# Faceplate draws straight to the screen, so a desktop must not be holding it.
+# Blue Dial draws straight to the screen, so a desktop must not be holding it.
 # Asked now, so that the rest can run unattended.
 #   DESKTOP: none (no desktop starts at boot), off (it did, and is being turned
 #   off), kept (it does, and stays)
 DESKTOP=none
 if [ "$(systemctl get-default)" != "multi-user.target" ]; then
     echo
-    echo "This Pi starts a desktop at boot. Faceplate draws straight to the screen and"
+    echo "This Pi starts a desktop at boot. Blue Dial draws straight to the screen and"
     echo "cannot share it with a desktop."
     if ask "Set the Pi to start without the desktop? (Undo with: sudo systemctl set-default graphical.target)"; then
         sudo systemctl set-default multi-user.target
@@ -92,10 +92,10 @@ sudo usermod -aG video,render,input,audio "$ME"
 # ---- 2. source and picture ------------------------------------------------
 
 if [ -f "$SOURCE/Cargo.toml" ]; then
-    say "Updating Faceplate's source in $SOURCE"
+    say "Updating Blue Dial's source in $SOURCE"
     if [ -d "$SOURCE/.git" ]; then git -C "$SOURCE" pull --ff-only; fi
 else
-    say "Fetching Faceplate into $SOURCE"
+    say "Fetching Blue Dial into $SOURCE"
     git clone --depth 1 "$REPO" "$SOURCE"
 fi
 
@@ -206,17 +206,17 @@ Restart=on-failure
 WantedBy=multi-user.target
 UNIT
 
-# ---- 5. build Faceplate ---------------------------------------------------
+# ---- 5. build Blue Dial ---------------------------------------------------
 
 if ! command -v cargo >/dev/null && [ ! -x "$HOME/.cargo/bin/cargo" ]; then
     say "Installing Rust"
-    show "Installing: Rust, to build Faceplate"
+    show "Installing: Rust, to build Blue Dial"
     curl --proto '=https' --tlsv1.2 -fsSL https://sh.rustup.rs | sh -s -- -y --profile minimal
 fi
 export PATH="$HOME/.cargo/bin:$PATH"
 
-show "Installing: building Faceplate. This is the long part, about ten minutes."
-say "Building Faceplate (about ten minutes the first time on a Pi 5, longer on a Pi 4)"
+show "Installing: building Blue Dial. This is the long part, about ten minutes."
+say "Building Blue Dial (about ten minutes the first time on a Pi 5, longer on a Pi 4)"
 build() {
     (cd "$SOURCE" && CARGO_PROFILE_RELEASE_LTO=off cargo build --release -j 2)
 }
@@ -254,18 +254,18 @@ else
     build
 fi
 
-# ---- 6. install Faceplate -------------------------------------------------
+# ---- 6. install Blue Dial -------------------------------------------------
 
-say "Installing Faceplate"
+say "Installing Blue Dial"
 show "Nearly there"
 sudo install -m 755 "$SOURCE/target/release/faceplate" /usr/local/bin/faceplate
 
 sudo tee /etc/systemd/system/faceplate.service >/dev/null <<UNIT
 [Unit]
-Description=Faceplate touch screen for Plexamp
+Description=Blue Dial touch screen for Plexamp
 After=plexamp.service systemd-user-sessions.service plymouth-start.service
 Wants=plexamp.service
-# Faceplate takes the screen over from the start-up picture itself (below), so
+# Blue Dial takes the screen over from the start-up picture itself (below), so
 # the system must not clear that picture first and show a console in between.
 Conflicts=plymouth-quit.service
 After=plymouth-quit.service
@@ -277,7 +277,7 @@ Environment=SLINT_BACKEND=linuxkms-femtovg
 # The start-up picture lets go of the screen but stays on it...
 ExecStartPre=+-/usr/bin/plymouth deactivate
 ExecStart=/usr/local/bin/faceplate
-# ...and is dismissed once Faceplate has had time to draw over it.
+# ...and is dismissed once Blue Dial has had time to draw over it.
 ExecStartPost=+-/bin/sh -c 'plymouth --ping && { sleep 5; plymouth quit --retain-splash; }'
 Restart=always
 RestartSec=2
@@ -303,7 +303,7 @@ sudo systemctl daemon-reload
 sudo systemctl enable plexamp faceplate
 
 if [ "$DESKTOP" = "kept" ]; then
-    say "Left as it is. Faceplate is installed but will not appear until the desktop is off."
+    say "Left as it is. Blue Dial is installed but will not appear until the desktop is off."
     exit 0
 fi
 if [ "$DESKTOP" = "off" ]; then
@@ -314,7 +314,7 @@ fi
 
 sudo systemctl restart plexamp || true
 sudo systemctl restart faceplate
-# Should the picture still be up (Faceplate did not start), take it down.
+# Should the picture still be up (Blue Dial did not start), take it down.
 if [ "$SPLASH_UP" = "1" ]; then
     sleep 2
     if sudo plymouth --ping 2>/dev/null; then sudo plymouth quit 2>/dev/null || true; fi
