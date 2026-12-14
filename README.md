@@ -16,6 +16,10 @@ Blue Dial is an independent project. It is not made by, endorsed by or affiliate
 | **Library tuner.** Genres and decades from your own library sit on an FM dial. Tune with the knob or the presets; there is static between stations. | **Home.** Plexamp's stations, recently added and recently played albums, and stations you have saved from a song. |
 | ![Equalizer](docs/screenshots/equalizer.jpg) | ![Library](docs/screenshots/library.jpg) |
 | **Equalizer.** Ten bands, with ready-made settings such as Rock, Jazz and Vocal. | **Library.** Artists, albums, tracks, playlists, genres, styles, moods, labels and folders, with search. |
+| ![Visualizers](docs/screenshots/visualizers.jpg) | ![LED Spectrum](docs/screenshots/spectrum.jpg) |
+| **Visualizers.** Fourteen instruments in five families: meters, analyzers, oscilloscopes, light shows and mechanical. Star your favorites. | **Full screen.** Each one fills the glass and follows the actual sound. |
+| ![Nixie Tubes](docs/screenshots/nixie.jpg) | ![Reel-to-Reel](docs/screenshots/reels.jpg) |
+| **Nixie Tubes.** A spectrum in glowing glass. | **Reel-to-Reel.** The tape winds across as the song plays. |
 
 Also:
 
@@ -203,7 +207,7 @@ Then set the sound:
 
 ## Finding your way around
 
-- **Now Playing**: swipe sideways to move between cards (up next, jukebox, meters, equalizer, stats). Choose which cards appear, and in what order, under **Settings > Cards**.
+- **Now Playing**: swipe sideways to move between cards (up next, jukebox, visualizers, equalizer, stats). Choose which cards appear, and in what order, under **Settings > Cards**.
 - **Tuner**: turn the knob or drag the dial. Hold a preset key to store the station that is on. Each station follows a clock, so coming back to one finds it further along, like a broadcast. The stations are listed in [docs/tuner-stations.md](docs/tuner-stations.md); a station with nothing in your library is left off the dial.
 - **Jukebox**: guests on your Wi-Fi scan the code on its card. It is on to begin with; switch it off on the card or under **Settings > Jukebox**.
 - **Settings > Plex account**: who is signed in, and Sign out.
