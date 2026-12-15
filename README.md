@@ -32,7 +32,7 @@ Also:
 
 ## What you need
 
-- **A Raspberry Pi 4 or 5** with the 64-bit Raspberry Pi OS (Bookworm or later). It is developed on a Pi 5 with 4 GB.
+- **A Raspberry Pi 5** with the 64-bit Raspberry Pi OS (Bookworm or later). It has only been tested on a Pi 5 with 4 GB. A Pi 4 will probably do; see [Other Pi models](#other-pi-models).
 - **A touchscreen.** The layout is drawn for **1024 x 600**. Other sizes are untested.
 - **Something to play through**: a USB sound card or DAC, HDMI audio, or a Bluetooth speaker.
 - **A good power supply.** On a Pi 5 use the official 27 W supply or another that delivers 5 A. A weak one causes under-voltage warnings and Bluetooth dropouts.
@@ -40,6 +40,20 @@ Also:
 - **Plex Pass.** Headless Plexamp requires it.
 
 This guide assumes the Pi is already set up: running, on your network, and reachable over SSH. Everything below is typed into an SSH session.
+
+### Other Pi models
+
+Blue Dial has been built, run and measured on one board only: a Raspberry Pi 5 with 4 GB. There it holds about 180 to 195 MB of memory, and with the screensaver up it uses between 3.5% and 15% of one processor core, depending on the screensaver. Everything below is an estimate, not a test result.
+
+| Board | Likely to work? | Why |
+|---|---|---|
+| Pi 5, any memory size | Yes (tested on 4 GB) | |
+| Pi 4, 4 GB or 8 GB | Very likely | Same family of graphics driver. Each core is roughly a third to half as fast, which still leaves plenty of room. |
+| Pi 4, 2 GB | Probably | Running it should be fine. Building it on the card is the tight part. |
+| Pi 3B+ (1 GB) | Doubtful | The installer builds Blue Dial from source, which is likely to run out of memory or take hours. The processor is around a fifth as fast per core, and the older graphics chip is untested. |
+| Pi Zero 2 W | No | The Pi 3's processor with half the memory. |
+
+Plexamp has its own requirements, which are not covered here. If you try another board, a report of how it went is welcome.
 
 ### Setting up the screen
 
