@@ -298,7 +298,12 @@ impl Tuner {
         // The clock is read as late as possible, after the slow part.
         let now = now_ms();
         let (keys, offset) = lineup.from_now(now).ok_or(Failure::Empty)?;
-        let queue = self.client.play_tracks(&keys, offset).map_err(|error| Failure::Other(error.to_string()))?;
+        // Asked again once the queue is made: a tune given up on meanwhile starts nothing.
+        let queue = self
+            .client
+            .play_tracks(&keys, offset, || latest.load(Ordering::SeqCst) == tune.generation)
+            .map_err(|error| Failure::Other(error.to_string()))?
+            .ok_or(Failure::Stale)?;
         Ok((queue, lineup.epoch_ms + lineup.total() - now))
     }
 }

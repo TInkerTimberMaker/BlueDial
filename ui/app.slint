@@ -4520,13 +4520,15 @@ export component AppWindow inherits Window {
             root.tuner-taken();
         }
     }
-    // A tune that never reports back stops saying so, whichever page is showing.
+    // A tune that never reports back is given up on, whichever page is showing: it may
+    // start nothing later, and the music it turned down comes back.
+    callback tuner-timed-out();
     Timer {
         interval: 12s;
         running: root.tuner-loading;
         triggered => {
             root.tuner-loading = false;
-            root.tuner-taken();
+            root.tuner-timed-out();
         }
     }
     property <bool> tuner-busy: root.tuner-loading && !root.tuner-on;
@@ -4933,6 +4935,8 @@ export component AppWindow inherits Window {
 
     // The grain runs the length of the case. The picture is narrow and stretched to fit.
     if Theme.textured: Image {
+        // Not drawn under the screensaver, which covers it.
+        visible: !root.idle;
         width: 100%;
         height: 100%;
         source: Theme.studio ? @image-url("studio/cabinet.png") : Theme.real ? @image-url("real/walnut.jpg") : @image-url("textures/wood-grain.png");
@@ -4940,6 +4944,10 @@ export component AppWindow inherits Window {
     }
 
     VerticalLayout {
+        // Nothing of the pages is drawn under the screensaver: it covers them all, and
+        // drawing them behind it was most of what the idle screen cost. They stay as they
+        // are, so a touch brings them straight back.
+        visible: !root.idle;
         // The page area. Pages are laid out on the full 1024-wide area; the
         // faceplate behind them may be inset from the case and round-cornered.
         page-area := Rectangle {
@@ -14071,7 +14079,9 @@ export component AppWindow inherits Window {
 
         Timer {
             interval: 80ms;
-            running: true;
+            // The Flying Tapesters keep their own time, and move the card on the same beat:
+            // two clocks would have the screen drawn for each of them.
+            running: root.saver-style != 2;
             triggered => {
                 // Started over now and then: a count that only grows stops moving after a few weeks.
                 saver.seconds = saver.seconds > 100000 ? 0 : saver.seconds + 0.08;
@@ -14103,6 +14113,13 @@ export component AppWindow inherits Window {
                 { x: 620, y: 90, speed: 42, frame: 91 },
                 { x: 760, y: 600, speed: 44, frame: 170 },
             ];
+            // Each sheet is held once and shared by its flyers. The deck sheet is 10 MB of
+            // pixels, more than the toolkit keeps for reuse, so named in each flyer it was
+            // read in again for each: eight copies, 80 MB. A plain property naming the file
+            // is no better, because the compiler puts the file's name back into each flyer.
+            // Hanging the choice on the style, which can change, keeps it one value read once.
+            property <image> reel-sheet: @image-url("saver/reel.png");
+            property <image> deck-sheet: root.saver-style == 2 ? @image-url("saver/deck.png") : self.reel-sheet;
             background: #090909;
             clip: true;
             init => {
@@ -14113,6 +14130,7 @@ export component AppWindow inherits Window {
                 running: true;
                 triggered => {
                     parent.t = (animation-tick() - parent.began) / 1s;
+                    saver.seconds = Math.mod(parent.t, 100000);
                 }
             }
             for flyer in self.reels: Image {
@@ -14122,7 +14140,7 @@ export component AppWindow inherits Window {
                 y: (Math.round(Math.mod(flyer.speed * 0.5 * parent.t + flyer.y, 600 + 56)) - 56) * 1px;
                 width: 80px;
                 height: 56px;
-                source: @image-url("saver/reel.png");
+                source: parent.reel-sheet;
                 source-clip-x: Math.mod(self.pose, 12) * 80;
                 source-clip-y: Math.floor(self.pose / 12) * 56;
                 source-clip-width: 80;
@@ -14135,7 +14153,7 @@ export component AppWindow inherits Window {
                 y: (Math.round(Math.mod(flyer.speed * 0.5 * parent.t + flyer.y, 600 + 96)) - 96) * 1px;
                 width: 136px;
                 height: 96px;
-                source: @image-url("saver/deck.png");
+                source: parent.deck-sheet;
                 source-clip-x: Math.mod(self.pose, 14) * 136;
                 source-clip-y: Math.floor(self.pose / 14) * 96;
                 source-clip-width: 136;

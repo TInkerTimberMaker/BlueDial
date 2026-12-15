@@ -270,6 +270,9 @@ Wants=plexamp.service
 Conflicts=plymouth-quit.service
 After=plymouth-quit.service
 OnFailure=plymouth-quit.service
+# It is started again however often it stops: left to the default, a few quick
+# failures in a row (a screen that is slow to come up) would leave it stopped for good.
+StartLimitIntervalSec=0
 
 [Service]
 User=$ME

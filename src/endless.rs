@@ -106,15 +106,16 @@ pub fn worker(config: Config, on: impl Fn() -> bool) {
         // Not all of one artist's songs in a row at the join: the last song's own artist goes later.
         chosen.sort_by_key(|track| track.artist_key == last.artist_key);
         let keys: Vec<&str> = chosen.iter().map(|track| track.rating_key.as_str()).collect();
-        match client.enqueue_all(queue_id, &keys) {
-            Ok(()) => {
-                mark(&keys);
-                lately.extend(keys.iter().map(|key| key.to_string()));
-                while lately.len() > REMEMBERED {
-                    lately.pop_front();
-                }
-            }
-            Err(error) => eprintln!("endless queue: songs not added: {error}"),
+        // Those that went in are known as added even if the rest did not follow.
+        let (added, stopped) = client.enqueue_all(queue_id, &keys);
+        let keys = &keys[..added];
+        mark(keys);
+        lately.extend(keys.iter().map(|key| key.to_string()));
+        while lately.len() > REMEMBERED {
+            lately.pop_front();
+        }
+        if let Err(error) = stopped {
+            eprintln!("endless queue: {added} of {} songs added: {error}", chosen.len());
         }
     }
 }

@@ -1601,6 +1601,28 @@ fn tuner_setup(ui: &AppWindow, config: Config, commands: mpsc::Sender<Command>) 
             }
         });
     }
+    // A tune that has taken too long is called off. Its number is no longer the latest, so
+    // whatever it was waiting for starts nothing when it arrives; the static stops and the
+    // music that was turned down for it comes back.
+    ui.on_tuner_timed_out({
+        let (weak, parts) = (ui.as_weak(), parts.clone());
+        move || {
+            let Some(ui) = weak.upgrade() else { return };
+            // A station that is on and was only fetching its next programme plays on.
+            if tuner_playing(&ui) {
+                return;
+            }
+            parts.latest.fetch_add(1, Ordering::SeqCst);
+            let mut state = parts.state.lock().unwrap();
+            state.tuned = None;
+            state.ends = None;
+            show_presets(&ui, &state);
+            ui.set_tuner_signal(0);
+            ui.set_tuner_idle("Couldn\u{2019}t tune in. Try again.".into());
+            parts.hiss.set(0.0);
+            parts.duck.set(1.0);
+        }
+    });
     // Something else has started playing over the station, or a tune never took:
     // the static and the turned-down music are put right.
     ui.on_tuner_taken({

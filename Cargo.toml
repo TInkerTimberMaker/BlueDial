@@ -27,3 +27,6 @@ slint-build = "1.19"
 opt-level = 3
 lto = "thin"
 strip = true
+# A part of the app that fails takes the whole app down, and systemd starts it again;
+# otherwise the screen would stay up with that part dead behind it.
+panic = "abort"

@@ -154,6 +154,7 @@ sudo install -m 755 ~/faceplate/target/release/faceplate /usr/local/bin/faceplat
 Description=Blue Dial touch screen for Plexamp
 After=plexamp.service systemd-user-sessions.service
 Wants=plexamp.service
+StartLimitIntervalSec=0
 
 [Service]
 User=pi

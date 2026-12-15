@@ -29,15 +29,18 @@ impl Config {
     pub fn from_env() -> Self {
         let home = std::env::var("HOME").unwrap_or_else(|_| ".".into());
         Config {
-            player_url: std::env::var("PLEXAMP_URL")
-                .unwrap_or_else(|_| "http://127.0.0.1:32500".into())
-                .trim_end_matches('/')
-                .to_string(),
+            player_url: player_url(std::env::var("PLEXAMP_URL").ok()),
             settings_dir: std::env::var("PLEXAMP_SETTINGS_DIR")
                 .map(PathBuf::from)
                 .unwrap_or_else(|_| PathBuf::from(home).join(".local/share/Plexamp/Settings")),
             settings_ssh: std::env::var("PLEXAMP_SETTINGS_SSH").ok().filter(|s| !s.is_empty()),
         }
+    }
+
+    /// Plexamp's settings are there to be read but hold no sign-in: signed out, as
+    /// opposed to a read that merely failed.
+    fn signed_out(&self) -> bool {
+        self.settings_ssh.is_none() && self.settings_dir.is_dir() && !self.settings_dir.join("%40Plexamp%3Aresources").exists()
     }
 
     /// One of Plexamp's saved values as plain words, if it has one.
@@ -165,6 +168,8 @@ pub struct Queue {
     pub can_shuffle: bool,
     /// Server path of what the queue was built from, e.g. an album.
     pub source: Option<String>,
+    /// How many songs the whole queue holds, which may be more than were read.
+    pub total: usize,
 }
 
 /// An album and its tracks.
@@ -260,6 +265,37 @@ pub struct Home {
     pub playlists: Vec<Item>,
 }
 
+const PLAYER_URL: &str = "http://127.0.0.1:32500";
+
+/// Plexamp's address as given, or the usual one when nothing usable was given. An address
+/// with no scheme is refused here: the HTTP library's complaint about one quotes the whole
+/// request, sign-in token and all, and that would reach the log.
+fn player_url(given: Option<String>) -> String {
+    let given = given.unwrap_or_default();
+    let given = given.trim().trim_end_matches('/');
+    if given.starts_with("http://") || given.starts_with("https://") {
+        given.to_string()
+    } else {
+        if !given.is_empty() {
+            eprintln!("PLEXAMP_URL must start with http:// or https://; using {PLAYER_URL}");
+        }
+        PLAYER_URL.to_string()
+    }
+}
+
+/// Goes up at each sign-out, so that every client lets go of the server it remembers.
+static SIGN_OUTS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+/// The player has been signed out: nothing may go on using the server it was signed in to.
+pub fn forget_servers() {
+    SIGN_OUTS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+}
+
+/// How long a server address is given to answer when there are several to choose from.
+const PROBE: Duration = Duration::from_secs(2);
+/// A request that could not reach the server has the address looked up afresh, this often at most.
+const SERVER_RETRIED: Duration = Duration::from_secs(30);
+
 pub struct Client {
     config: Config,
     agent: ureq::Agent,
@@ -267,6 +303,8 @@ pub struct Client {
     server: Option<Server>,
     /// When the server's details were last read from Plexamp's settings.
     server_read: Option<std::time::Instant>,
+    /// The count of sign-outs when the server was last looked up.
+    sign_outs: u64,
 }
 
 /// How long the server's address and token are trusted before Plexamp's settings
@@ -279,7 +317,7 @@ impl Client {
             .timeout_global(Some(Duration::from_secs(8)))
             .build()
             .into();
-        Client { config, agent, command_id: 0, server: None, server_read: None }
+        Client { config, agent, command_id: 0, server: None, server_read: None, sign_outs: SIGN_OUTS.load(std::sync::atomic::Ordering::Relaxed) }
     }
 
     pub fn player_url(&self) -> &str {
@@ -357,20 +395,23 @@ impl Client {
     fn start_queue(&mut self, queue_id: &str, first: &str, offset_ms: i64) -> Result<(), Error> {
         let server = self.server()?;
         let (protocol, rest) = server.base.split_once("://").ok_or("bad server address")?;
-        let (address, port) = rest.rsplit_once(':').ok_or("bad server address")?;
+        let (address, port) = address_and_port(protocol, rest);
+        let token = server.token.clone();
         self.playback(
             "playMedia",
             &[
                 ("key", format!("/library/metadata/{first}")),
                 ("containerKey", format!("/playQueues/{queue_id}?own=1")),
                 ("machineIdentifier", server.id.clone()),
-                ("address", address.to_string()),
-                ("port", port.to_string()),
+                ("address", address),
+                ("port", port),
                 ("protocol", protocol.to_string()),
                 ("token", server.token.clone()),
                 ("offset", offset_ms.max(0).to_string()),
             ],
         )
+        // This request carries the sign-in token: whatever went wrong, it is not repeated.
+        .map_err(|error| error.to_string().replace(&token, "\u{2026}").into())
     }
 
     /// Jump to an entry of the current play queue.
@@ -423,14 +464,20 @@ impl Client {
     }
 
     /// Replace the queue with these songs, in this order, starting part-way into the first. Gives the queue's id.
-    pub fn play_tracks(&mut self, rating_keys: &[String], offset_ms: i64) -> Result<String, Error> {
+    ///
+    /// Making the queue can be slow. `wanted` is asked once it is made, and nothing is
+    /// started if the answer is no: `Ok(None)`.
+    pub fn play_tracks(&mut self, rating_keys: &[String], offset_ms: i64, wanted: impl Fn() -> bool) -> Result<Option<String>, Error> {
         if rating_keys.is_empty() {
             return Err("nothing to play".into());
         }
         let (queue_id, first) = self.create_queue(&format!("/library/metadata/{}", rating_keys.join(",")), None, false)?;
+        if !wanted() {
+            return Ok(None);
+        }
         let offset = if first == rating_keys[0] { offset_ms } else { 0 };
         self.start_queue(&queue_id, &first, offset)?;
-        Ok(queue_id)
+        Ok(Some(queue_id))
     }
 
     pub fn skip_to(&mut self, rating_key: &str, item_id: &str) -> Result<(), Error> {
@@ -452,20 +499,75 @@ impl Client {
     /// the queue is reordered on the server. The server refuses that for
     /// queues created without a starting track; those are rebuilt from their
     /// source and resumed at the same position, at the cost of a brief gap.
+    /// Songs added since (by hand, by a guest, by Endless queue) are put back
+    /// into the rebuilt queue. Only a refusal leads to a rebuild: a request
+    /// that went astray changes nothing.
     pub fn set_shuffle(&mut self, queue_id: &str, on: bool, track: &str, position_ms: i64) -> Result<(), Error> {
         let action = if on { "shuffle" } else { "unshuffle" };
-        if self.server_request("PUT", &format!("/playQueues/{queue_id}/{action}")).is_ok() {
-            return self.playback("refreshPlayQueue", &[("playQueueID", queue_id.to_string())]);
+        match self.server_request("PUT", &format!("/playQueues/{queue_id}/{action}")) {
+            Ok(_) => return self.playback("refreshPlayQueue", &[("playQueueID", queue_id.to_string())]),
+            // The server said no. If it is merely busy, or did it all the same, nothing is
+            // rebuilt; otherwise this is a queue it will not reorder as it stands.
+            Err(error) if refused(&error) => {
+                if self.queue(queue_id, 1).is_ok_and(|queue| queue.shuffled == on) {
+                    return self.playback("refreshPlayQueue", &[("playQueueID", queue_id.to_string())]);
+                }
+                if busy(&error) {
+                    return Err(error);
+                }
+            }
+            Err(error) => {
+                // The server may have done it and the answer been lost: Plexamp looks again.
+                let _ = self.playback("refreshPlayQueue", &[("playQueueID", queue_id.to_string())]);
+                return Err(error);
+            }
         }
         if track.is_empty() {
             return Err("nothing is playing".into());
         }
-        let source = self.queue(queue_id, 1)?.source.ok_or("this queue can't be shuffled")?;
-        let (rebuilt, first) = self.create_queue(&source, Some(track), false)?;
+        let before = self.queue(queue_id, QUEUE_WHOLE)?;
+        let source = before.source.clone().ok_or("this queue can't be shuffled")?;
+        let (rebuilt, _) = self.create_queue(&source, Some(track), false)?;
+        // What the queue holds beyond its source goes back in, ahead of the shuffle so
+        // that it is mixed in with the rest.
+        let fresh = self.queue(&rebuilt, QUEUE_WHOLE)?;
+        // Only where both were read whole can the difference be told. A queue longer than
+        // that is rebuilt from its source alone, as every queue used to be.
+        let whole = before.tracks.len() >= before.total && fresh.tracks.len() >= fresh.total;
+        if !whole {
+            eprintln!("shuffle: a queue of {} songs is too long to look for added songs in", before.total);
+        }
+        let server = self.server()?;
+        let put_back = |client: &mut Self, extra: Vec<String>| -> Result<(), Error> {
+            for rating_key in &extra {
+                let uri = format!("server://{}/{}/library/metadata/{}", server.id, LIBRARY_PROVIDER, rating_key);
+                client.server_request("PUT", &format!("/playQueues/{rebuilt}?uri={}", encode(&uri)))?;
+            }
+            Ok(())
+        };
+        if whole {
+            put_back(self, added_since(&before.tracks, &fresh.tracks))?;
+        }
         if on {
             self.server_request("PUT", &format!("/playQueues/{rebuilt}/shuffle"))?;
         }
-        self.start_queue(&rebuilt, &first, position_ms)
+        // A song added while all that went on (a guest, Endless queue) is carried over too.
+        if whole {
+            if let Ok(lately) = self.queue(queue_id, QUEUE_WHOLE) {
+                put_back(self, added_since(&lately.tracks, &before.tracks))?;
+            }
+        }
+        // All that took a moment. If something else has been started meanwhile it is left
+        // alone; if the queue has merely moved on, the new one starts where it has got to.
+        let now = self.timeline()?;
+        if now.queue_id.as_deref() != Some(queue_id) {
+            return Err("something else started playing; the queue was left as it was".into());
+        }
+        let (first, at) = match now.rating_key {
+            Some(playing) if before.tracks.iter().any(|song| song.rating_key == playing) => (playing, now.position_ms),
+            _ => (track.to_string(), position_ms),
+        };
+        self.start_queue(&rebuilt, &first, at)
     }
 
     /// An artist's best-known tracks, most popular first.
@@ -509,13 +611,31 @@ impl Client {
     }
 
     /// Add several tracks to the end of a play queue, in order, then tell Plexamp once.
-    pub fn enqueue_all(&mut self, queue_id: &str, rating_keys: &[&str]) -> Result<(), Error> {
-        let server = self.server()?;
+    ///
+    /// Gives how many went in, and what stopped the rest if anything did. Plexamp is
+    /// told of those that went in even so: left untold, it does not notice them.
+    pub fn enqueue_all(&mut self, queue_id: &str, rating_keys: &[&str]) -> (usize, Result<(), Error>) {
+        let server = match self.server() {
+            Ok(server) => server,
+            Err(error) => return (0, Err(error)),
+        };
+        let mut added = 0;
+        let mut stopped = Ok(());
         for rating_key in rating_keys {
             let uri = format!("server://{}/{}/library/metadata/{}", server.id, LIBRARY_PROVIDER, rating_key);
-            self.server_request("PUT", &format!("/playQueues/{queue_id}?uri={}", encode(&uri)))?;
+            match self.server_request("PUT", &format!("/playQueues/{queue_id}?uri={}", encode(&uri))) {
+                Ok(_) => added += 1,
+                Err(error) => {
+                    stopped = Err(error);
+                    break;
+                }
+            }
         }
-        self.playback("refreshPlayQueue", &[("playQueueID", queue_id.to_string())])
+        if added == 0 {
+            return (0, stopped);
+        }
+        let told = self.playback("refreshPlayQueue", &[("playQueueID", queue_id.to_string())]);
+        (added, stopped.and(told))
     }
 
     /// Set the user's rating for a track: 1 to 10, or 0 to clear it.
@@ -569,11 +689,19 @@ impl Client {
     // ---- Plex server ----------------------------------------------------
 
     fn server(&mut self) -> Result<Server, Error> {
+        let sign_outs = SIGN_OUTS.load(std::sync::atomic::Ordering::Relaxed);
+        if self.sign_outs != sign_outs {
+            (self.sign_outs, self.server, self.server_read) = (sign_outs, None, None);
+        }
         if self.server.is_none() || self.server_read.is_none_or(|read| read.elapsed() > SERVER_KEPT) {
             match self.load_server() {
                 Ok(server) => self.server = Some(server),
-                // What was read before still stands if the settings cannot be read just now.
-                Err(error) if self.server.is_none() => return Err(error),
+                // What was read before still stands if the settings cannot be read just now,
+                // but not once the sign-in itself is gone.
+                Err(error) if self.server.is_none() || self.config.signed_out() => {
+                    (self.server, self.server_read) = (None, None);
+                    return Err(error);
+                }
                 Err(_) => {}
             }
             self.server_read = Some(std::time::Instant::now());
@@ -609,11 +737,8 @@ impl Client {
             .ok_or("Plexamp's settings list no Plex server")?;
 
         let connections = entry["connections"].as_array().cloned().unwrap_or_default();
-        let connection = connections
-            .iter()
-            .find(|c| c["local"].as_bool() == Some(true) && c["relay"].as_bool() != Some(true))
-            .or(connections.first())
-            .ok_or("Plex server has no known address")?;
+        let addresses = addresses(&connections);
+        let base = self.answering(&addresses).ok_or("Plex server has no known address")?;
 
         let library = saved("@Plexamp:server:library")
             .filter(|path| path.starts_with("/library/sections/"))
@@ -622,12 +747,38 @@ impl Client {
         Ok(Server {
             id: entry["clientIdentifier"].as_str().ok_or("server has no identifier")?.to_string(),
             token: entry["accessToken"].as_str().ok_or("server has no access token")?.to_string(),
-            base: connection["uri"].as_str().ok_or("server has no address")?.trim_end_matches('/').to_string(),
+            base,
             library,
         })
     }
 
+    /// The first of a server's addresses that answers. One address is taken as it is, and
+    /// so is the first when none answers: the server may only be away for a moment.
+    fn answering(&self, addresses: &[String]) -> Option<String> {
+        if addresses.len() > 1 {
+            for address in addresses {
+                let asked = self.agent.get(&format!("{address}/identity")).config().timeout_global(Some(PROBE)).build().call();
+                // Any answer will do, a refusal included: the point is that something is there.
+                if asked.is_ok() || matches!(asked, Err(ureq::Error::StatusCode(_))) {
+                    return Some(address.clone());
+                }
+            }
+            eprintln!("server: none of its {} addresses answered; using the first", addresses.len());
+        }
+        addresses.first().cloned()
+    }
+
     fn server_request(&mut self, method: &str, path: &str) -> Result<Value, Error> {
+        let asked = self.server_asked(method, path);
+        // A server that could not be reached at all may have moved: its address is looked
+        // up again before long, not only when the ten minutes are up.
+        if asked.as_ref().is_err_and(unreached) && self.server_read.is_some_and(|read| read.elapsed() > SERVER_RETRIED) {
+            self.server_read = None;
+        }
+        asked
+    }
+
+    fn server_asked(&mut self, method: &str, path: &str) -> Result<Value, Error> {
         let server = self.server()?;
         let url = format!("{}{}", server.base, path);
         let body = match method {
@@ -1154,7 +1305,69 @@ fn parse_queue(body: &Value) -> Queue {
         tracks: parse_tracks(body).into_iter().filter(|track| !track.item_id.is_empty()).collect(),
         shuffled: container["playQueueShuffled"].as_bool().unwrap_or(false),
         can_shuffle: container["allowShuffle"].as_bool().unwrap_or(true) && source.is_some(),
+        total: container["playQueueTotalCount"].as_u64().unwrap_or(0) as usize,
         source,
+    }
+}
+
+/// As many rows as a whole play queue is read in.
+const QUEUE_WHOLE: u32 = 2000;
+
+/// The songs of `before` that a queue rebuilt from the same source no longer holds: what
+/// was added to it since. In their order, each as often as it was added.
+fn added_since(before: &[Track], rebuilt: &[Track]) -> Vec<String> {
+    let mut held: std::collections::HashMap<&str, usize> = std::collections::HashMap::new();
+    for song in rebuilt {
+        *held.entry(song.rating_key.as_str()).or_default() += 1;
+    }
+    let mut extra = Vec::new();
+    for song in before {
+        match held.get_mut(song.rating_key.as_str()) {
+            Some(left) if *left > 0 => *left -= 1,
+            _ => extra.push(song.rating_key.clone()),
+        }
+    }
+    extra
+}
+
+/// The request never got an answer (no connection, timed out), as opposed to an answer
+/// that said no.
+fn unreached(error: &Error) -> bool {
+    !matches!(error.downcast_ref::<ureq::Error>(), Some(ureq::Error::StatusCode(_)) | None)
+}
+
+/// The server answered that it cannot just now: too busy, or something between here and it.
+fn busy(error: &Error) -> bool {
+    matches!(error.downcast_ref::<ureq::Error>(), Some(ureq::Error::StatusCode(408 | 429 | 502 | 503 | 504)))
+}
+
+/// The server answered, and the answer was no.
+fn refused(error: &Error) -> bool {
+    matches!(error.downcast_ref::<ureq::Error>(), Some(ureq::Error::StatusCode(_)))
+}
+
+/// A server's addresses in the order to try them: on this network first, a relay last.
+fn addresses(connections: &[Value]) -> Vec<String> {
+    let rank = |c: &Value| match (c["local"].as_bool() == Some(true), c["relay"].as_bool() == Some(true)) {
+        (true, false) => 0,
+        (false, false) => 1,
+        _ => 2,
+    };
+    let mut listed: Vec<(i32, String)> = connections
+        .iter()
+        .filter_map(|c| Some((rank(c), c["uri"].as_str()?.trim_end_matches('/').to_string())))
+        .filter(|(_, uri)| !uri.is_empty())
+        .collect();
+    listed.sort_by_key(|(rank, _)| *rank);
+    listed.into_iter().map(|(_, uri)| uri).collect()
+}
+
+/// The host and port of a server address, the port being the scheme's own when none is written.
+fn address_and_port(protocol: &str, rest: &str) -> (String, String) {
+    let host = rest.split('/').next().unwrap_or(rest);
+    match host.rsplit_once(':') {
+        Some((address, port)) if !port.is_empty() && port.bytes().all(|b| b.is_ascii_digit()) => (address.to_string(), port.to_string()),
+        _ => (host.to_string(), if protocol == "https" { "443" } else { "80" }.to_string()),
     }
 }
 
@@ -1369,6 +1582,110 @@ pub fn encode(value: &str) -> String {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_player_address_without_a_scheme_is_not_used() {
+        assert_eq!(player_url(None), PLAYER_URL);
+        assert_eq!(player_url(Some(String::new())), PLAYER_URL);
+        assert_eq!(player_url(Some("/tmp".into())), PLAYER_URL);
+        assert_eq!(player_url(Some("//host:32500".into())), PLAYER_URL);
+        assert_eq!(player_url(Some("http://10.0.0.5:32500/".into())), "http://10.0.0.5:32500");
+    }
+
+    #[test]
+    fn a_server_address_without_a_port_takes_the_schemes() {
+        assert_eq!(address_and_port("http", "192.168.1.9:32400"), ("192.168.1.9".into(), "32400".into()));
+        assert_eq!(address_and_port("https", "music.example.org"), ("music.example.org".into(), "443".into()));
+        assert_eq!(address_and_port("http", "music.example.org/plex"), ("music.example.org".into(), "80".into()));
+    }
+
+    #[test]
+    fn server_addresses_are_tried_local_first_and_relays_last() {
+        let listed = serde_json::json!([
+            {"uri": "https://relay.example:8443", "local": false, "relay": true},
+            {"uri": "https://far.example:32400/", "local": false, "relay": false},
+            {"uri": "http://172.17.0.2:32400", "local": true, "relay": false},
+            {"uri": "http://192.168.1.9:32400", "local": true, "relay": false},
+            {"local": true},
+        ]);
+        assert_eq!(
+            addresses(listed.as_array().unwrap()),
+            ["http://172.17.0.2:32400", "http://192.168.1.9:32400", "https://far.example:32400", "https://relay.example:8443"]
+        );
+    }
+
+    #[test]
+    fn the_server_address_that_answers_is_the_one_used() {
+        // Something that answers on a port of this machine, and a port nothing listens on.
+        let open = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let shut = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let (open_at, shut_at) = (open.local_addr().unwrap(), shut.local_addr().unwrap());
+        drop(shut);
+        std::thread::spawn(move || {
+            use std::io::{Read, Write};
+            for stream in open.incoming().flatten().take(1) {
+                let mut stream = stream;
+                let _ = stream.read(&mut [0u8; 512]);
+                let _ = stream.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
+            }
+        });
+        let client = Client::new(Config { player_url: PLAYER_URL.into(), settings_dir: PathBuf::from("/nonexistent"), settings_ssh: None });
+        let both = [format!("http://{shut_at}"), format!("http://{open_at}")];
+        assert_eq!(client.answering(&both), Some(both[1].clone()));
+        // One address is not asked at all, and with none answering the first stands.
+        assert_eq!(client.answering(&both[..1]), Some(both[0].clone()));
+        assert_eq!(client.answering(&[both[0].clone(), both[0].clone()]), Some(both[0].clone()));
+        assert_eq!(client.answering(&[]), None);
+    }
+
+    #[test]
+    fn signing_out_makes_a_client_let_go_of_its_server() {
+        let folder = std::env::temp_dir().join(format!("faceplate-signout-{}", std::process::id()));
+        std::fs::create_dir_all(&folder).unwrap();
+        let resources = serde_json::json!([{
+            "provides": "server", "clientIdentifier": "abc", "accessToken": "t",
+            "connections": [{"uri": "http://127.0.0.1:9", "local": true, "relay": false}],
+        }]);
+        std::fs::write(folder.join("%40Plexamp%3Aresources"), resources.to_string()).unwrap();
+        std::fs::write(folder.join("%40Plexamp%3Aserver%3Alibrary"), "\"S/library/sections/4\"").unwrap();
+        let mut client = Client::new(Config { player_url: PLAYER_URL.into(), settings_dir: folder.clone(), settings_ssh: None });
+        assert_eq!(client.server().unwrap().id, "abc");
+        // The sign-in goes, and the next look finds nothing however lately it was read.
+        std::fs::remove_file(folder.join("%40Plexamp%3Aresources")).unwrap();
+        assert!(client.server().is_ok(), "still inside the time a read is trusted for");
+        forget_servers();
+        assert!(client.server().is_err());
+        assert!(client.server.is_none());
+        // And without being told: once the time is up, a missing sign-in is not papered over.
+        std::fs::write(folder.join("%40Plexamp%3Aresources"), resources.to_string()).unwrap();
+        assert!(client.server().is_ok());
+        std::fs::remove_file(folder.join("%40Plexamp%3Aresources")).unwrap();
+        client.server_read = None;
+        assert!(client.server().is_err());
+        let _ = std::fs::remove_dir_all(&folder);
+    }
+
+    #[test]
+    fn songs_added_to_a_queue_are_found_again_after_a_rebuild() {
+        let song = |key: &str| Track { rating_key: key.into(), ..Track::default() };
+        let before = [song("1"), song("9"), song("2"), song("3"), song("2"), song("7")];
+        let rebuilt = [song("3"), song("1"), song("2")];
+        assert_eq!(added_since(&before, &rebuilt), ["9", "2", "7"]);
+        assert!(added_since(&rebuilt, &before).is_empty());
+    }
+
+    #[test]
+    fn only_an_answer_of_no_counts_as_a_refusal() {
+        let no: Error = ureq::Error::StatusCode(400).into();
+        let lost: Error = ureq::Error::Timeout(ureq::Timeout::Global).into();
+        let other: Error = "play queue is empty".into();
+        assert!(refused(&no) && !unreached(&no));
+        assert!(!refused(&lost) && unreached(&lost));
+        assert!(!refused(&other) && !unreached(&other));
+        // A server that is only busy has refused nothing for good.
+        let later: Error = ureq::Error::StatusCode(503).into();
+        assert!(busy(&later) && !busy(&no));
+    }
+
     use super::*;
 
     #[test]

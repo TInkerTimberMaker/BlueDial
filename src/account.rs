@@ -329,7 +329,11 @@ pub fn worker(config: Config, requests: Receiver<Request>, publish: impl Fn(Stat
             Some(Request::SignOut) => {
                 report("Signing out\u{2026}", true, false, &link);
                 match sign_out(folder) {
-                    Ok(()) => begin(&name, &mut link),
+                    Ok(()) => {
+                        // Every part of the app that was using the account's server lets go of it now.
+                        crate::plexamp::forget_servers();
+                        begin(&name, &mut link)
+                    }
                     Err(error) => {
                         eprintln!("account: {error}");
                         report(&error, false, false, &link);
